@@ -11,13 +11,27 @@ android {
         applicationId = "com.mydepth.clock"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+    }
+
+    // Fixed key so every new build installs as an update over the old one.
+    signingConfigs {
+        create("fixed") {
+            storeFile = file("depthclock.keystore")
+            storePassword = "depthclock"
+            keyAlias = "depthclock"
+            keyPassword = "depthclock"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fixed")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("fixed")
         }
     }
 

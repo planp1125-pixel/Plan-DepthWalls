@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -64,6 +66,87 @@ class DepthRenderer {
             if (fg != null) drawForeground(c, w, h, fg)
             drawClock(c, w, h, cfg, now, is24, color)
         }
+    }
+
+    private val tintPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val dimPaint = Paint().apply { color = Color.argb(110, 0, 0, 0) }
+
+    /**
+     * Always-On look: black screen, faint scene lines, the clock, then the subject
+     * silhouette (black, so it still hides part of the clock) with a glowing outline.
+     */
+    fun drawAod(
+        c: Canvas, w: Int, h: Int,
+        bg: Bitmap?, fg: Bitmap?, outline: OutlineSet?,
+        cfg: ClockConfig, now: Calendar, is24: Boolean
+    ) {
+        c.drawColor(Color.BLACK)
+        val color = Palette.color(cfg.colorIndex, autoColorFor(bg))
+        val lineColor = blend(color, Color.WHITE, 0.5f)
+
+        outline?.sceneEdge?.let { e ->
+            tintPaint.colorFilter = PorterDuffColorFilter(lineColor, PorterDuff.Mode.SRC_IN)
+            tintPaint.alpha = 85
+            centerCrop(e.width, e.height, w, h)
+            c.drawBitmap(e, src, dst, tintPaint)
+        }
+
+        val depth = cfg.depthOn && fg != null
+        if (depth) drawClock(c, w, h, cfg, now, is24, color)
+        if (fg != null) {
+            tintPaint.colorFilter = PorterDuffColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN)
+            tintPaint.alpha = 255
+            centerCrop(fg.width, fg.height, w, h)
+            c.drawBitmap(fg, src, dst, tintPaint)
+        }
+        if (!depth) drawClock(c, w, h, cfg, now, is24, color)
+
+        outline?.subjectGlow?.let { g ->
+            tintPaint.colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+            tintPaint.alpha = 150
+            centerCrop(g.width, g.height, w, h)
+            c.drawBitmap(g, src, dst, tintPaint)
+        }
+        outline?.subjectEdge?.let { e ->
+            tintPaint.colorFilter = PorterDuffColorFilter(lineColor, PorterDuff.Mode.SRC_IN)
+            tintPaint.alpha = 240
+            centerCrop(e.width, e.height, w, h)
+            c.drawBitmap(e, src, dst, tintPaint)
+        }
+        tintPaint.alpha = 255
+    }
+
+    /**
+     * Cross-fade between the Always-On look and the full photo wallpaper, with a slight zoom.
+     * aodStyle 0 = outline, 1 = dimmed photo.
+     */
+    fun drawTransition(
+        c: Canvas, w: Int, h: Int,
+        bg: Bitmap?, fg: Bitmap?, outline: OutlineSet?,
+        cfg: ClockConfig, now: Calendar, is24: Boolean,
+        aodStyle: Int, aodAlpha: Float, photoAlpha: Float,
+        zoom: Float, dx: Float, dy: Float
+    ) {
+        c.drawColor(Color.BLACK)
+        c.save()
+        c.scale(zoom, zoom, w / 2f, h / 2f)
+        c.translate(dx, dy)
+        if (aodAlpha > 0.003f) {
+            val l = c.saveLayerAlpha(0f, 0f, w.toFloat(), h.toFloat(), (aodAlpha * 255).toInt().coerceIn(0, 255))
+            if (aodStyle == 0) {
+                drawAod(c, w, h, bg, fg, outline, cfg, now, is24)
+            } else {
+                draw(c, w, h, bg, fg, cfg, now, is24)
+                c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), dimPaint)
+            }
+            c.restoreToCount(l)
+        }
+        if (photoAlpha > 0.003f) {
+            val l = c.saveLayerAlpha(0f, 0f, w.toFloat(), h.toFloat(), (photoAlpha * 255).toInt().coerceIn(0, 255))
+            draw(c, w, h, bg, fg, cfg, now, is24)
+            c.restoreToCount(l)
+        }
+        c.restore()
     }
 
     private fun drawForeground(c: Canvas, w: Int, h: Int, fg: Bitmap) {

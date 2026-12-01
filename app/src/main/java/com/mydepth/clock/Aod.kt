@@ -25,6 +25,8 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.animation.ValueAnimator
 import java.util.Calendar
 
 object AodPrefs {
@@ -32,6 +34,14 @@ object AodPrefs {
     fun chargingOnly(c: Context) = Store.prefs(c).getBoolean("aod_charging", true)
     fun setEnabled(c: Context, v: Boolean) = Store.prefs(c).edit().putBoolean("aod_on", v).apply()
     fun setChargingOnly(c: Context, v: Boolean) = Store.prefs(c).edit().putBoolean("aod_charging", v).apply()
+
+    /** 0 = glowing outline (default), 1 = dimmed photo. */
+    fun style(c: Context) = Store.prefs(c).getInt("aod_style", 0)
+    fun setStyle(c: Context, v: Int) = Store.prefs(c).edit().putInt("aod_style", v).apply()
+
+    /** Outline-to-photo animation on the lock screen when the screen turns on. */
+    fun wakeAnim(c: Context) = Store.prefs(c).getBoolean("wake_anim", true)
+    fun setWakeAnim(c: Context, v: Boolean) = Store.prefs(c).edit().putBoolean("wake_anim", v).apply()
 
     fun isCharging(c: Context): Boolean =
         (c.getSystemService(Context.BATTERY_SERVICE) as BatteryManager).isCharging
@@ -133,7 +143,10 @@ class BootReceiver : BroadcastReceiver() {
     }
 }
 
-/** The dimmed always-on screen. Double-tap or unlock to leave. Shifts slightly every minute to protect the screen. */
+/**
+ * The Always-On screen: glowing outline of the subject + clock on black.
+ * Unlock or double-tap: the outline smoothly turns into the full wallpaper, then this screen closes.
+ */
 class AodActivity : Activity() {
     companion object {
         @Volatile var visible = false
@@ -141,12 +154,14 @@ class AodActivity : Activity() {
     }
 
     private lateinit var aodView: AodView
+    private var leaving = false
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_OFF -> finish()
-                Intent.ACTION_POWER_DISCONNECTED -> if (AodPrefs.chargingOnly(context)) finish()
+                Intent.ACTION_USER_PRESENT -> revealAndLeave()
+                Intent.ACTION_SCREEN_OFF -> finishQuietly()
+                Intent.ACTION_POWER_DISCONNECTED -> if (AodPrefs.chargingOnly(context)) revealAndLeave()
             }
         }
     }
@@ -161,21 +176,23 @@ class AodActivity : Activity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        window.attributes = window.attributes.apply { screenBrightness = 0.03f }
+        setBrightness(0.03f)
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
 
-        aodView = AodView(this) { finish() }
+        aodView = AodView(this) { revealAndLeave() }
         aodView.cfg = Store.loadConfig(this)
+        aodView.style = AodPrefs.style(this)
         setContentView(aodView)
         hideSystemBars()
 
         Thread {
             val (b, f) = Store.loadImages(this)
-            runOnUiThread { aodView.setImages(b, f) }
+            val o = try { OutlineMaker.make(b, f) } catch (e: Throwable) { null }
+            runOnUiThread { aodView.setImages(b, f, o); aodView.fadeIn() }
         }.start()
 
         val filter = IntentFilter().apply {
@@ -185,6 +202,24 @@ class AodActivity : Activity() {
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
         else registerReceiver(receiver, filter)
+    }
+
+    private fun setBrightness(v: Float) {
+        window.attributes = window.attributes.apply { screenBrightness = v }
+    }
+
+    private fun revealAndLeave() {
+        if (leaving) return
+        leaving = true
+        setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+        aodView.reveal { finishQuietly() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun finishQuietly() {
+        if (isFinishing) return
+        finish()
+        overridePendingTransition(0, android.R.anim.fade_out)
     }
 
     @Suppress("DEPRECATION")
@@ -213,10 +248,15 @@ class AodActivity : Activity() {
 
 class AodView(ctx: Context, private val onExit: () -> Unit) : View(ctx) {
     var cfg = ClockConfig()
+    var style = 0
     private var bg: Bitmap? = null
     private var fg: Bitmap? = null
+    private var outline: OutlineSet? = null
     private val renderer = DepthRenderer()
-    private val dim = android.graphics.Paint().apply { color = Color.argb(110, 0, 0, 0) }
+
+    private var enter = 0f      // 0 -> 1 fade in from black
+    private var revealT = 0f    // 0 = Always-On look, 1 = full wallpaper
+    private var revealing = false
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -230,7 +270,31 @@ class AodView(ctx: Context, private val onExit: () -> Unit) : View(ctx) {
         override fun onDoubleTap(e: MotionEvent): Boolean { onExit(); return true }
     })
 
-    fun setImages(b: Bitmap?, f: Bitmap?) { bg = b; fg = f; invalidate() }
+    fun setImages(b: Bitmap?, f: Bitmap?, o: OutlineSet?) { bg = b; fg = f; outline = o; invalidate() }
+
+    fun fadeIn() {
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 600
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { enter = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    fun reveal(done: () -> Unit) {
+        if (revealing) return
+        revealing = true
+        enter = 1f
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 750
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { revealT = it.animatedValue as Float; invalidate() }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) { postDelayed({ done() }, 120) }
+            })
+            start()
+        }
+    }
 
     override fun onTouchEvent(event: MotionEvent): Boolean = detector.onTouchEvent(event)
 
@@ -238,17 +302,17 @@ class AodView(ctx: Context, private val onExit: () -> Unit) : View(ctx) {
     override fun onDetachedFromWindow() { removeCallbacks(ticker); super.onDetachedFromWindow() }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(Color.BLACK)
-        // Burn-in protection: small shift each minute, slightly zoomed so edges stay covered.
+        // Burn-in protection: small shift each minute; shift and zoom go away as the photo is revealed.
         val minute = Calendar.getInstance().get(Calendar.MINUTE)
         val step = width * 0.012f
-        val dx = ((minute % 5) - 2) * step / 2f
-        val dy = (((minute / 5) % 5) - 2) * step / 2f
-        canvas.save()
-        canvas.scale(1.04f, 1.04f, width / 2f, height / 2f)
-        canvas.translate(dx, dy)
-        renderer.draw(canvas, width, height, bg, fg, cfg, Calendar.getInstance(), DateFormat.is24HourFormat(context))
-        canvas.restore()
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dim)
+        val k = 1f - revealT
+        val dx = ((minute % 5) - 2) * step / 2f * k
+        val dy = (((minute / 5) % 5) - 2) * step / 2f * k
+        val zoom = 1f + 0.05f * k
+        renderer.drawTransition(
+            canvas, width, height, bg, fg, outline, cfg,
+            Calendar.getInstance(), DateFormat.is24HourFormat(context),
+            style, enter * (1f - revealT), revealT, zoom, dx, dy
+        )
     }
 }

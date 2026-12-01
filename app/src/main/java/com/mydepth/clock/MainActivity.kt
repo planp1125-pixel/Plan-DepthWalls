@@ -53,6 +53,7 @@ class MainActivity : Activity() {
     private val styleChips = mutableListOf<TextView>()
     private val filterChips = mutableListOf<TextView>()
     private val colorSwatches = mutableListOf<TextView>()
+    private val aodStyleChips = mutableListOf<TextView>()
     private var syncing = false
     private var screenW = 1080
     private var screenH = 2400
@@ -220,14 +221,25 @@ class MainActivity : Activity() {
         aodSwitch = Switch(this)
         c.addView(switchRow("Show depth clock when screen turns off", AodPrefs.enabled(this), aodSwitch) { setAod(it) })
         c.addView(switchRow("Only while charging (saves battery)", AodPrefs.chargingOnly(this)) { AodPrefs.setChargingOnly(this, it) })
-        c.addView(bigButton("👁  Preview Always-On now", CARD) {
+        c.addView(TextView(this).apply {
+            text = "Always-On look"; setTextColor(SUB); textSize = 13f
+            setPadding(0, dp(8), 0, dp(6))
+        })
+        val aodRow = row()
+        listOf("✨ Glowing outline", "🌙 Dimmed photo").forEachIndexed { i, name ->
+            val chip = chip(name) { AodPrefs.setStyle(this, i); syncUi() }
+            aodStyleChips.add(chip); aodRow.addView(chip)
+        }
+        c.addView(hScroll(aodRow))
+        c.addView(switchRow("Wake-up animation (outline → photo on lock screen)", AodPrefs.wakeAnim(this)) { AodPrefs.setWakeAnim(this, it) })
+        c.addView(bigButton("👁  Preview Always-On (double-tap to see the transition)", CARD) {
             startActivity(Intent(this, AodActivity::class.java))
         })
 
         c.addView(TextView(this).apply {
             text = "Tips:\n• Your Moto's own lock-screen clock still shows on top. In Settings → Display → Lock screen (or Wallpaper & style → Clock) choose the smallest clock style.\n" +
                     "• For Always-On, set this app's Battery to \"Unrestricted\" (Settings → Apps → Depth Clock → Battery) and turn off Moto's own Always-On display.\n" +
-                    "• Always-On keeps the screen on at very low brightness. Double-tap or unlock to leave it."
+                    "• Always-On keeps the screen on at very low brightness. Unlock (fingerprint/face) or double-tap and the outline smoothly turns into your wallpaper."
             setTextColor(SUB); textSize = 12.5f
             setPadding(0, dp(16), 0, 0)
         })
@@ -287,6 +299,8 @@ class MainActivity : Activity() {
         fontChips.forEachIndexed { i, v -> select(v, i == cfg.fontIndex) }
         styleChips.forEachIndexed { i, v -> select(v, i == cfg.styleIndex) }
         filterChips.forEachIndexed { i, v -> select(v, i == cfg.filterIndex) }
+        val aodStyle = AodPrefs.style(this)
+        aodStyleChips.forEachIndexed { i, v -> select(v, i == aodStyle) }
         colorSwatches.forEachIndexed { i, v ->
             val d = GradientDrawable().apply { shape = GradientDrawable.OVAL }
             if (i == 0) {
