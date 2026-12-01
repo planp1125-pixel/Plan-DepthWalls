@@ -69,4 +69,10 @@ python3 scripts/tap_text.py "my photos"; sleep 2; shot 15_my_photos
 
 adb logcat -d > $OUT/logcat_full.txt
 grep -iE "mydepth|AndroidRuntime|FATAL|mlkit|segment" $OUT/logcat_full.txt | tail -300 > $OUT/logcat.txt
+
+
+# 8. Daily wallpaper: trigger the job now and check the wallpaper changed
+adb shell cmd jobscheduler run -f com.mydepth.clock 7701; sleep 45
+adb shell input keyevent 3; sleep 3; shot 16_after_daily_job
+adb logcat -d | grep -iE 'mydepth|AndroidRuntime|FATAL|JobScheduler' | tail -100 > $OUT/logcat_after_daily.txt
 true

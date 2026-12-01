@@ -137,9 +137,9 @@ class AodService : Service() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED && AodPrefs.enabled(context)) {
-            try { AodPrefs.startService(context) } catch (e: Exception) {}
-        }
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        if (AodPrefs.enabled(context)) try { AodPrefs.startService(context) } catch (e: Exception) {}
+        try { Daily.schedule(context) } catch (e: Exception) {}
     }
 }
 

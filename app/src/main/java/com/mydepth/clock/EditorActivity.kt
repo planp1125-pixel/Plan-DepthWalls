@@ -209,28 +209,9 @@ class EditorActivity : Activity() {
             if (fromButton) toast("No subject found in this picture")
             return
         }
-        val sw = 90
-        val sh = max(1, f.height * sw / f.width)
-        val small = Bitmap.createScaledBitmap(f, sw, sh, true)
-        val px = IntArray(sw * sh)
-        small.getPixels(px, 0, sw, 0, 0, sw, sh)
-        var top = -1
-        for (y in 0 until sh) {
-            var n = 0
-            for (x in 0 until sw) if ((px[y * sw + x] ushr 24) > 128) n++
-            if (n > sw * 0.04f) { top = y; break }
-        }
-        if (top < 0) return
-        // map from image rows to screen rows (centre-crop to screen aspect)
-        val vw = preview.width.toFloat(); val vh = preview.height.toFloat()
-        val scale = max(vw / f.width, vh / f.height)
-        val offY = (f.height * scale - vh) / 2f
-        val topScreen = ((top.toFloat() / sh) * f.height * scale - offY) / vh
-
+        val vh = preview.height.toFloat()
         val clockH = (preview.renderer.clockRect.height() / vh).takeIf { it > 0.02f } ?: 0.28f
-        // Hours stay fully visible; the subject covers only the lower part of the minutes.
-        var y = topScreen - clockH * 0.30f
-        y = y.coerceIn(0.11f + clockH / 2f, 0.62f)
+        val y = AutoPlace.yFrac(f, preview.width, preview.height, clockH) ?: return
         cfg.yFrac = y
         cfg.xFrac = 0.5f
         if (!cfg.depthOn) { cfg.depthOn = true; syncDepthLabel() }

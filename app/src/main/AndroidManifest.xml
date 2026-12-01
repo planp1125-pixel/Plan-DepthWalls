@@ -87,6 +87,11 @@
                 android:value="Shows a custom always-on depth clock when the screen turns off" />
         </service>
 
+        <service
+            android:name=".DailyJobService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

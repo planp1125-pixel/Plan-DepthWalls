@@ -52,6 +52,7 @@ class MainActivity : Activity() {
         root.addView(bottomBar())
         setContentView(root)
         select(0)
+        Daily.schedule(this)
 
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
     }
@@ -301,6 +302,21 @@ class MainActivity : Activity() {
                 if (Store.hasImages(this)) startActivity(Intent(this, EditorActivity::class.java).putExtra("current", true))
                 else Toast.makeText(this, "Pick a wallpaper first", Toast.LENGTH_SHORT).show()
             }
+        )))
+
+        c.addView(section("Daily wallpaper"))
+        val dailyCats = listOf("all" to "All categories") + (Catalog.cached ?: emptyList()).map { it.id to it.name }
+        val curCat = dailyCats.indexOfFirst { it.first == Daily.category(this) }.coerceAtLeast(0)
+        c.addView(card(listOf(
+            switchRow("Change wallpaper every day", "A new dark wallpaper with your clock, applied automatically", Daily.enabled(this)) {
+                Daily.setEnabled(this, it)
+                Toast.makeText(this, if (it) "Daily wallpaper is on" else "Daily wallpaper is off", Toast.LENGTH_SHORT).show()
+            },
+            chipsRow("From", dailyCats.map { it.second }, curCat) { Daily.setCategory(this, dailyCats[it].first) },
+            row("Change now", "Pick and apply a new wallpaper right away") {
+                Toast.makeText(this, "Getting a new wallpaper…", Toast.LENGTH_SHORT).show()
+                Daily.changeNow(this) { _, msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+            },
         )))
 
         c.addView(section("Always-On display"))
