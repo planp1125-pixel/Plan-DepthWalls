@@ -1,0 +1,61 @@
+{
+ "version": 1,
+ "categories": [
+  {
+   "id": "anime",
+   "name": "Anime",
+   "items": [
+    {
+     "id": "anime-01",
+     "hd": "anime/anime-01.jpg",
+     "thumb": "anime/thumbs/anime-01.jpg"
+    }
+   ]
+  },
+  {
+   "id": "abstract",
+   "name": "Abstract",
+   "items": []
+  },
+  {
+   "id": "minimal",
+   "name": "Minimal",
+   "items": []
+  },
+  {
+   "id": "cars",
+   "name": "Cars & Bikes",
+   "items": []
+  },
+  {
+   "id": "animals",
+   "name": "Animals",
+   "items": []
+  },
+  {
+   "id": "nature",
+   "name": "Nature",
+   "items": []
+  },
+  {
+   "id": "space",
+   "name": "Space",
+   "items": []
+  },
+  {
+   "id": "neon",
+   "name": "Neon City",
+   "items": []
+  },
+  {
+   "id": "aesthetic",
+   "name": "Aesthetic",
+   "items": []
+  },
+  {
+   "id": "heroes",
+   "name": "Heroes",
+   "items": []
+  }
+ ]
+}
