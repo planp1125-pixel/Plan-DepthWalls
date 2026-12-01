@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Depth Clock</string>
+    <string name="wallpaper_desc">Clock behind your photo\'s subject, like iOS depth effect</string>
+</resources>
