@@ -39,7 +39,7 @@ adb shell input swipe 200 1900 900 1920 120; sleep 1
 # 4. Apply -> system live wallpaper picker
 dismiss; python3 scripts/tap_text.py "apply"; sleep 25; shot 08_wallpaper_picker
 dismiss; python3 scripts/tap_text.py "set wallpaper" "apply"; sleep 5; shot 09_after_set_tap
-dismiss; python3 scripts/tap_text.py "home and lock screen" "home and lock screens" "home & lock"; sleep 6
+dismiss; python3 scripts/tap_text.py "home screen and lock screen" "home and lock screen" "home & lock"; sleep 6
 adb shell input keyevent 3; sleep 3; shot 10_home_screen
 
 # 5. Wake-up animation on the lock screen
@@ -71,8 +71,11 @@ adb logcat -d > $OUT/logcat_full.txt
 grep -iE "mydepth|AndroidRuntime|FATAL|mlkit|segment" $OUT/logcat_full.txt | tail -300 > $OUT/logcat.txt
 
 
-# 8. Daily wallpaper: trigger the job now and check the wallpaper changed
-adb shell cmd jobscheduler run -f com.mydepth.clock 7701; sleep 45
+# 8. Daily wallpaper: enable it, trigger the job now and check the wallpaper changed
+adb shell am start -W -n $PKG/.MainActivity --activity-clear-task; sleep 4
+python3 scripts/tap_text.py "settings"; sleep 2
+python3 scripts/tap_text.py "change wallpaper every day"; sleep 2
+adb shell cmd jobscheduler run -f com.mydepth.clock 7701; sleep 60
 adb shell input keyevent 3; sleep 3; shot 16_after_daily_job
 adb logcat -d | grep -iE 'mydepth|AndroidRuntime|FATAL|JobScheduler' | tail -100 > $OUT/logcat_after_daily.txt
 true

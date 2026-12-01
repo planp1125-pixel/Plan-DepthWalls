@@ -161,10 +161,26 @@ object Segmenter {
             if (i >= w) seed(i - w)
             if (i < w * (h - 1)) seed(i + w)
         }
+        // Soft edge band: pixels within 3px of the outside keep their soft alpha.
+        val dist = ByteArray(w * h) { if (outside[it]) 0 else 9 }
+        head = 0
+        var t2 = 0
+        for (i in 0 until w * h) if (outside[i]) queue[t2++] = i
+        while (head < t2) {
+            val i = queue[head++]
+            val d = dist[i] + 1
+            if (d > 3) continue
+            val x = i % w
+            if (x > 0 && dist[i - 1] > d) { dist[i - 1] = d.toByte(); queue[t2++] = i - 1 }
+            if (x < w - 1 && dist[i + 1] > d) { dist[i + 1] = d.toByte(); queue[t2++] = i + 1 }
+            if (i >= w && dist[i - w] > d) { dist[i - w] = d.toByte(); queue[t2++] = i - w }
+            if (i < w * (h - 1) && dist[i + w] > d) { dist[i + w] = d.toByte(); queue[t2++] = i + w }
+        }
         var bgPx: IntArray? = null
         var changed = 0
         for (i in 0 until w * h) {
-            if (!outside[i] && (px[i] ushr 24) < 128) {
+            if (outside[i] || dist[i] <= 3) continue
+            if ((px[i] ushr 24) < 255) {
                 if (bgPx == null) {
                     bgPx = IntArray(w * h)
                     val b = if (bg.width == w && bg.height == h) bg else Bitmap.createScaledBitmap(bg, w, h, true)
