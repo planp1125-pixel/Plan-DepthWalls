@@ -47,11 +47,7 @@ class DepthRenderer {
         bitmapPaint.colorFilter = filter
 
         if (bg == null) {
-            emptyPaint.shader = LinearGradient(
-                0f, 0f, 0f, h.toFloat(),
-                Color.parseColor("#2B1055"), Color.parseColor("#F0626B"), Shader.TileMode.CLAMP
-            )
-            c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), emptyPaint)
+            c.drawColor(Color.BLACK)
         } else {
             centerCrop(bg.width, bg.height, w, h)
             c.drawBitmap(bg, src, dst, bitmapPaint)
@@ -154,62 +150,100 @@ class DepthRenderer {
         c.drawBitmap(fg, src, dst, bitmapPaint)
     }
 
+    /** Where the clock was last drawn (for touch dragging in the editor). */
+    val clockRect = RectF()
+
+    private val dayFmt = SimpleDateFormat("EEEE", Locale.getDefault())
+
+    private fun styleTime(p: Paint, cfg: ClockConfig, color: Int, size: Float, top: Float, bottom: Float) {
+        p.shader = null
+        p.clearShadowLayer()
+        p.style = Paint.Style.FILL
+        p.color = color
+        when (cfg.styleIndex) {
+            1 -> { p.style = Paint.Style.STROKE; p.strokeWidth = max(2f, size * 0.022f) }
+            2 -> p.setShadowLayer(size * 0.12f, 0f, 0f, color)
+            3 -> p.shader = LinearGradient(0f, top, 0f, bottom, blend(color, Color.WHITE, 0.55f), darken(color, 0.6f), Shader.TileMode.CLAMP)
+            4 -> {
+                p.color = Color.argb(150, Color.red(color), Color.green(color), Color.blue(color))
+                p.setShadowLayer(size * 0.02f, 0f, 0f, Color.argb(90, 255, 255, 255))
+            }
+            else -> p.setShadowLayer(size * 0.03f, 0f, size * 0.01f, Color.argb(64, 0, 0, 0))
+        }
+    }
+
     private fun drawClock(
         c: Canvas, w: Int, h: Int, cfg: ClockConfig,
         now: Calendar, is24: Boolean, color: Int
     ) {
         val size = cfg.sizeFrac * w
-        val minute = now.get(Calendar.MINUTE)
-        val text = if (is24) {
-            String.format(Locale.US, "%02d:%02d", now.get(Calendar.HOUR_OF_DAY), minute)
-        } else {
-            val hr = now.get(Calendar.HOUR).let { if (it == 0) 12 else it }
-            String.format(Locale.US, "%d:%02d", hr, minute)
+        val minute = String.format(Locale.US, "%02d", now.get(Calendar.MINUTE))
+        val hour = if (is24) String.format(Locale.US, "%02d", now.get(Calendar.HOUR_OF_DAY))
+        else now.get(Calendar.HOUR).let { if (it == 0) 12 else it }.let {
+            if (cfg.layout == ClockLayouts.STACKED) String.format(Locale.US, "%02d", it) else it.toString()
         }
+        val color2 = if (cfg.color2Index >= 0) Palette.color(cfg.color2Index, color) else color
 
         val p = timePaint
         p.typeface = Fonts.typeface(cfg.fontIndex)
         p.textSize = size
-        p.shader = null
-        p.clearShadowLayer()
-        p.style = Paint.Style.FILL
-        p.color = color
         p.getTextBounds("0", 0, 1, bounds)
         val capH = bounds.height().toFloat()
-        val cx = w / 2f
+        val cx = cfg.xFrac * w
         val cy = cfg.yFrac * h
-        val baseline = cy + capH / 2f
 
-        when (cfg.styleIndex) {
-            1 -> { // Outline
-                p.style = Paint.Style.STROKE
-                p.strokeWidth = max(2f, size * 0.025f)
+        if (cfg.layout == ClockLayouts.STACKED) {
+            val gap = capH * 0.12f
+            val total = capH * 2 + gap
+            val top = cy - total / 2f
+            val base1 = top + capH
+            val base2 = base1 + gap + capH
+            val width = max(p.measureText(hour), p.measureText(minute))
+            styleTime(p, cfg, color, size, top, base1)
+            c.drawText(hour, cx, base1, p)
+            styleTime(p, cfg, color2, size, base1 + gap, base2)
+            c.drawText(minute, cx, base2, p)
+            var rectTop = top
+            if (cfg.showDate) {
+                datePaint.typeface = p.typeface
+                datePaint.textSize = size * 0.24f
+                datePaint.color = color
+                datePaint.setShadowLayer(size * 0.02f, 0f, size * 0.008f, Color.argb(70, 0, 0, 0))
+                val day = dayFmt.format(now.time).uppercase(Locale.getDefault())
+                val dy = top - capH * 0.12f
+                c.drawText(day, cx, dy, datePaint)
+                rectTop = dy - size * 0.2f
+                datePaint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             }
-            2 -> { // Glow
-                p.setShadowLayer(size * 0.12f, 0f, 0f, color)
+            clockRect.set(cx - width / 2f, rectTop, cx + width / 2f, base2)
+        } else {
+            val text = "$hour:$minute"
+            val baseline = cy + capH / 2f
+            val tw = p.measureText(text)
+            if (color2 == color) {
+                styleTime(p, cfg, color, size, baseline - capH, baseline)
+                c.drawText(text, cx, baseline, p)
+            } else {
+                val left = cx - tw / 2f
+                p.textAlign = Paint.Align.LEFT
+                val head = "$hour:"
+                styleTime(p, cfg, color, size, baseline - capH, baseline)
+                c.drawText(head, left, baseline, p)
+                styleTime(p, cfg, color2, size, baseline - capH, baseline)
+                c.drawText(minute, left + p.measureText(head), baseline, p)
+                p.textAlign = Paint.Align.CENTER
             }
-            3 -> { // Gradient
-                p.shader = LinearGradient(
-                    0f, baseline - capH, 0f, baseline,
-                    blend(color, Color.WHITE, 0.55f), darken(color, 0.6f), Shader.TileMode.CLAMP
-                )
+            var rectTop = baseline - capH
+            if (cfg.showDate) {
+                val ds = max(size * 0.15f, w * 0.035f)
+                datePaint.textSize = ds
+                datePaint.color = color
+                datePaint.setShadowLayer(ds * 0.15f, 0f, ds * 0.05f, Color.argb(70, 0, 0, 0))
+                val dy = cy - capH / 2f - size * 0.14f
+                c.drawText(dateFmt.format(now.time), cx, dy, datePaint)
+                rectTop = dy - ds
             }
-            4 -> { // Glass
-                p.color = Color.argb(150, Color.red(color), Color.green(color), Color.blue(color))
-                p.setShadowLayer(size * 0.02f, 0f, 0f, Color.argb(90, 255, 255, 255))
-            }
-            else -> { // Solid
-                p.setShadowLayer(size * 0.03f, 0f, size * 0.01f, Color.argb(64, 0, 0, 0))
-            }
-        }
-        c.drawText(text, cx, baseline, p)
-
-        if (cfg.showDate) {
-            val ds = max(size * 0.15f, w * 0.035f)
-            datePaint.textSize = ds
-            datePaint.color = if (cfg.styleIndex == 4) p.color else color
-            datePaint.setShadowLayer(ds * 0.15f, 0f, ds * 0.05f, Color.argb(70, 0, 0, 0))
-            c.drawText(dateFmt.format(now.time), cx, cy - capH / 2f - size * 0.14f, datePaint)
+            clockRect.set(cx - tw / 2f, rectTop, cx + tw / 2f, baseline)
         }
     }
 

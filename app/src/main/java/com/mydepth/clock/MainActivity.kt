@@ -2,495 +2,416 @@ package com.mydepth.clock
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.WallpaperManager
-import android.content.ActivityNotFoundException
-import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
+import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.Point
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
-import android.text.format.DateFormat
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
+import android.widget.BaseAdapter
 import android.widget.FrameLayout
+import android.widget.GridView
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import java.util.Calendar
-import kotlin.math.max
-import kotlin.math.min
+import java.io.File
 
+/** Home: Wallpapers (categories) · My Photos · Settings. */
 class MainActivity : Activity() {
 
-    companion object {
-        private const val REQ_PHOTO = 41
-        private val BG = Color.parseColor("#0E0E13")
-        private val CARD = Color.parseColor("#1C1C24")
-        private val ACCENT = Color.parseColor("#7C5CFF")
-        private val SUB = Color.parseColor("#9A9AAE")
-    }
+    companion object { private const val REQ_PHOTO = 41 }
 
-    private var cfg = ClockConfig()
-    private lateinit var preview: DepthPreviewView
-    private lateinit var status: TextView
-    private lateinit var sizeBar: SeekBar
-    private val fontChips = mutableListOf<TextView>()
-    private val styleChips = mutableListOf<TextView>()
-    private val filterChips = mutableListOf<TextView>()
-    private val colorSwatches = mutableListOf<TextView>()
-    private val aodStyleChips = mutableListOf<TextView>()
-    private var syncing = false
-    private var screenW = 1080
-    private var screenH = 2400
+    private lateinit var content: FrameLayout
+    private val tabs = mutableListOf<Pair<ImageView, TextView>>()
+    private var current = -1
+    private var aodSwitch: Switch? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = BG
-        window.navigationBarColor = BG
-        cfg = Store.loadConfig(this)
-        readScreenSize()
-        setContentView(buildUi())
-        syncUi()
+        Fonts.init(this)
+        Ui.darkBars(this)
 
-        Thread {
-            val (b, f) = Store.loadImages(this)
-            runOnUiThread {
-                if (b == null) applyPreset(0, firstRun = true) else preview.setImages(b, f)
-            }
-        }.start()
-        buildPresetThumbs()
-
-        if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ui.BG)
         }
+        content = FrameLayout(this)
+        root.addView(content, LinearLayout.LayoutParams(Ui.MATCH, 0, 1f))
+        root.addView(bottomBar())
+        setContentView(root)
+        select(0)
+
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
     }
 
     override fun onResume() {
         super.onResume()
-        if (::aodSwitch.isInitialized) syncAodSwitch()
+        if (current == 1) select(1, force = true) // refresh recent photos
+        aodSwitch?.let { syncAod(it) }
     }
 
-    @Suppress("DEPRECATION")
-    private fun readScreenSize() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            val b = windowManager.maximumWindowMetrics.bounds
-            screenW = min(b.width(), b.height()); screenH = max(b.width(), b.height())
-        } else {
-            val pt = Point(); windowManager.defaultDisplay.getRealSize(pt)
-            screenW = min(pt.x, pt.y); screenH = max(pt.x, pt.y)
+    private fun dp(v: Int) = Ui.dp(this, v)
+
+    // ------------------------------------------------------------ bottom bar
+
+    private fun bottomBar(): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#0B0B0D"))
+            setPadding(0, dp(8), 0, dp(10))
+        }
+        val items = listOf(R.drawable.ic_grid to "Wallpapers", R.drawable.ic_photo to "My Photos", R.drawable.ic_tune to "Settings")
+        items.forEachIndexed { i, (icon, label) ->
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setOnClickListener { select(i) }
+            }
+            val pill = FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(dp(64), dp(32)) }
+            val iv = Ui.icon(this, icon, 22)
+            pill.addView(iv, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            box.addView(pill)
+            val tv = Ui.text(this, label, 12f, Ui.SUB).apply { setPadding(0, dp(3), 0, 0) }
+            box.addView(tv)
+            bar.addView(box, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+            tabs.add(iv to tv)
+        }
+        return bar
+    }
+
+    private fun select(i: Int, force: Boolean = false) {
+        if (i == current && !force) return
+        current = i
+        tabs.forEachIndexed { k, (iv, tv) ->
+            val on = k == i
+            iv.imageTintList = android.content.res.ColorStateList.valueOf(if (on) Ui.ACCENT else Ui.SUB)
+            tv.setTextColor(if (on) Ui.TEXT else Ui.SUB)
+            (iv.parent as View).background = if (on) Ui.round(Color.argb(40, 255, 122, 61), dp(16).toFloat()) else null
+        }
+        content.removeAllViews()
+        aodSwitch = null
+        content.addView(
+            when (i) {
+                0 -> wallpapersPage()
+                1 -> photosPage()
+                else -> settingsPage()
+            }
+        )
+    }
+
+    private fun header(title: String, accent: String = ""): View {
+        return TextView(this).apply {
+            textSize = 28f
+            typeface = Ui.bold
+            setTextColor(Ui.TEXT)
+            val s = android.text.SpannableString(title + accent)
+            if (accent.isNotEmpty()) s.setSpan(
+                android.text.style.ForegroundColorSpan(Ui.ACCENT), title.length, title.length + accent.length, 0
+            )
+            text = s
+            setPadding(dp(20), dp(16), dp(20), dp(12))
         }
     }
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    // ------------------------------------------------------------ wallpapers tab
 
-    // ------------------------------------------------------------------ UI
-
-    private fun buildUi(): View {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(BG)
-        }
-
-        root.addView(TextView(this).apply {
-            text = "Depth Clock"
-            setTextColor(Color.WHITE); textSize = 20f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(dp(18), dp(12), dp(18), dp(6))
-        })
-
-        val ph = (screenH * 0.50f).toInt().coerceAtMost(resources.displayMetrics.heightPixels / 2)
-        val pw = ph * screenW / screenH
+    private fun wallpapersPage(): View {
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        page.addView(header("Depth", "Walls"))
         val holder = FrameLayout(this)
-        preview = DepthPreviewView(this).apply {
-            cfg = this@MainActivity.cfg
-            onChange = { onConfigChanged() }
+        page.addView(holder, LinearLayout.LayoutParams(Ui.MATCH, 0, 1f))
+
+        val spinner = ProgressBar(this)
+        holder.addView(spinner, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
+
+        val grid = GridView(this).apply {
+            numColumns = 2
+            horizontalSpacing = dp(12)
+            verticalSpacing = dp(12)
+            setPadding(dp(16), 0, dp(16), dp(16))
+            clipToPadding = false
+            selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
         }
-        holder.addView(preview, FrameLayout.LayoutParams(pw, ph, Gravity.CENTER))
-        status = TextView(this).apply {
-            setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            background = round(Color.argb(200, 0, 0, 0), dp(20))
-            visibility = View.GONE
-        }
-        holder.addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        root.addView(holder, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ph))
+        holder.addView(grid)
 
-        root.addView(TextView(this).apply {
-            text = "Swipe ← → colour effects  •  Drag ↕ move  •  Pinch resize"
-            setTextColor(SUB); textSize = 12f; gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, dp(4))
-        })
-
-        val scroll = ScrollView(this)
-        val c = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(4), dp(16), dp(32))
-        }
-        scroll.addView(c)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        // Background
-        c.addView(section("Background"))
-        c.addView(bigButton("📷  Choose my photo (auto depth)", CARD) { pickPhoto() })
-        c.addView(section("Prebuilt depth wallpapers"))
-        presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        c.addView(hScroll(presetRow))
-
-        // Font
-        c.addView(section("Clock font"))
-        val fontRow = row()
-        Fonts.names.forEachIndexed { i, name ->
-            val chip = chip("9:41", Fonts.typeface(i), 22f) { cfg.fontIndex = i; onConfigChanged(); syncUi() }
-            chip.contentDescription = name
-            fontChips.add(chip); fontRow.addView(chip)
-        }
-        c.addView(hScroll(fontRow))
-
-        // Style
-        c.addView(section("Clock style"))
-        val styleRow = row()
-        ClockStyles.names.forEachIndexed { i, name ->
-            val chip = chip(name) { cfg.styleIndex = i; onConfigChanged(); syncUi() }
-            styleChips.add(chip); styleRow.addView(chip)
-        }
-        c.addView(hScroll(styleRow))
-
-        // Colour
-        c.addView(section("Clock colour"))
-        val colorRow = row()
-        for (i in Palette.colors.indices) {
-            val sw = TextView(this).apply {
-                gravity = Gravity.CENTER; textSize = 10f
-                setTextColor(Color.BLACK)
-                if (i == 0) text = "Auto"
-                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(10) }
-                setOnClickListener { cfg.colorIndex = i; onConfigChanged(); syncUi() }
+        fun show(list: List<Category>?) {
+            spinner.visibility = View.GONE
+            if (list.isNullOrEmpty()) {
+                holder.addView(Ui.text(this, "Couldn't load wallpapers.\nCheck your internet and reopen the app.", 15f, Ui.SUB).apply {
+                    gravity = Gravity.CENTER
+                }, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER))
+                return
             }
-            colorSwatches.add(sw); colorRow.addView(sw)
+            grid.adapter = CategoryAdapter(this, list)
+            grid.setOnItemClickListener { _, _, pos, _ ->
+                startActivity(Intent(this, CategoryActivity::class.java).putExtra("cat", list[pos].id))
+            }
         }
-        c.addView(hScroll(colorRow))
-
-        // Size
-        c.addView(section("Clock size"))
-        sizeBar = SeekBar(this).apply {
-            max = 50
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
-                    if (fromUser && !syncing) { cfg.sizeFrac = (p + 10) / 100f; onConfigChanged() }
-                }
-                override fun onStartTrackingTouch(sb: SeekBar) {}
-                override fun onStopTrackingTouch(sb: SeekBar) {}
-            })
-        }
-        c.addView(sizeBar)
-
-        // Filters
-        c.addView(section("Colour effect (or swipe the preview)"))
-        val filterRow = row()
-        Filters.names.forEachIndexed { i, name ->
-            val chip = chip(name) { cfg.filterIndex = i; preview.showLabel(name); onConfigChanged(); syncUi() }
-            filterChips.add(chip); filterRow.addView(chip)
-        }
-        c.addView(hScroll(filterRow))
-
-        // Toggles
-        c.addView(section("Options"))
-        c.addView(switchRow("Depth effect (clock behind subject)", cfg.depthOn) { cfg.depthOn = it; onConfigChanged() })
-        c.addView(switchRow("Show date", cfg.showDate) { cfg.showDate = it; onConfigChanged() })
-
-        c.addView(space(dp(14)))
-        c.addView(bigButton("🔒  Set as Lock Screen & Home", ACCENT) { setWallpaper() })
-
-        // Always-On
-        c.addView(section("Always-On display"))
-        aodSwitch = Switch(this)
-        c.addView(switchRow("Show depth clock when screen turns off", AodPrefs.enabled(this), aodSwitch) { setAod(it) })
-        c.addView(switchRow("Only while charging (saves battery)", AodPrefs.chargingOnly(this)) { AodPrefs.setChargingOnly(this, it) })
-        c.addView(TextView(this).apply {
-            text = "Always-On look"; setTextColor(SUB); textSize = 13f
-            setPadding(0, dp(8), 0, dp(6))
-        })
-        val aodRow = row()
-        listOf("✨ Glowing outline", "🌙 Dimmed photo").forEachIndexed { i, name ->
-            val chip = chip(name) { AodPrefs.setStyle(this, i); syncUi() }
-            aodStyleChips.add(chip); aodRow.addView(chip)
-        }
-        c.addView(hScroll(aodRow))
-        c.addView(switchRow("Wake-up animation (outline → photo on lock screen)", AodPrefs.wakeAnim(this)) { AodPrefs.setWakeAnim(this, it) })
-        c.addView(bigButton("👁  Preview Always-On (double-tap to see the transition)", CARD) {
-            startActivity(Intent(this, AodActivity::class.java))
-        })
-
-        c.addView(TextView(this).apply {
-            text = "Tips:\n• Your Moto's own lock-screen clock still shows on top. In Settings → Display → Lock screen (or Wallpaper & style → Clock) choose the smallest clock style.\n" +
-                    "• For Always-On, set this app's Battery to \"Unrestricted\" (Settings → Apps → Depth Clock → Battery) and turn off Moto's own Always-On display.\n" +
-                    "• Always-On keeps the screen on at very low brightness. Unlock (fingerprint/face) or double-tap and the outline smoothly turns into your wallpaper."
-            setTextColor(SUB); textSize = 12.5f
-            setPadding(0, dp(16), 0, 0)
-        })
-        return root
+        Catalog.cached?.let { show(it) }
+        Catalog.load(this) { list, _ -> if (list != null || Catalog.cached == null) show(list) }
+        return page
     }
 
-    private lateinit var presetRow: LinearLayout
-    private lateinit var aodSwitch: Switch
+    private class CategoryAdapter(val ctx: Context, val list: List<Category>) : BaseAdapter() {
+        override fun getCount() = list.size
+        override fun getItem(p: Int) = list[p]
+        override fun getItemId(p: Int) = p.toLong()
 
-    private fun round(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = radius.toFloat() }
-
-    private fun section(t: String) = TextView(this).apply {
-        text = t; setTextColor(Color.WHITE); textSize = 14f
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setPadding(0, dp(18), 0, dp(8))
-    }
-
-    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-
-    private fun hScroll(child: View) = HorizontalScrollView(this).apply {
-        isHorizontalScrollBarEnabled = false
-        addView(child)
-    }
-
-    private fun space(h: Int) = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, h) }
-
-    private fun chip(text: String, tf: Typeface? = null, sizeSp: Float = 14f, onClick: () -> Unit) = TextView(this).apply {
-        this.text = text
-        setTextColor(Color.WHITE); textSize = sizeSp; gravity = Gravity.CENTER
-        if (tf != null) typeface = tf
-        setPadding(dp(16), dp(9), dp(16), dp(9))
-        background = round(CARD, dp(20))
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
-        setOnClickListener { onClick() }
-    }
-
-    private fun bigButton(text: String, color: Int, onClick: () -> Unit) = Button(this).apply {
-        this.text = text; isAllCaps = false
-        setTextColor(Color.WHITE); textSize = 15f
-        background = round(color, dp(14))
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply { topMargin = dp(6) }
-        setOnClickListener { onClick() }
-    }
-
-    private fun switchRow(label: String, checked: Boolean, sw: Switch = Switch(this), onToggle: (Boolean) -> Unit): View {
-        sw.text = label
-        sw.setTextColor(Color.WHITE)
-        sw.textSize = 14f
-        sw.isChecked = checked
-        sw.setPadding(0, dp(8), 0, dp(8))
-        sw.setOnCheckedChangeListener { _, v -> if (!syncing) onToggle(v) }
-        return sw
-    }
-
-    private fun syncUi() {
-        syncing = true
-        fontChips.forEachIndexed { i, v -> select(v, i == cfg.fontIndex) }
-        styleChips.forEachIndexed { i, v -> select(v, i == cfg.styleIndex) }
-        filterChips.forEachIndexed { i, v -> select(v, i == cfg.filterIndex) }
-        val aodStyle = AodPrefs.style(this)
-        aodStyleChips.forEachIndexed { i, v -> select(v, i == aodStyle) }
-        colorSwatches.forEachIndexed { i, v ->
-            val d = GradientDrawable().apply { shape = GradientDrawable.OVAL }
-            if (i == 0) {
-                d.setGradientType(GradientDrawable.SWEEP_GRADIENT)
-                d.setColors(intArrayOf(Color.parseColor("#FFB3C7"), Color.parseColor("#9AD7FF"), Color.parseColor("#A8F0C6"), Color.parseColor("#FFE08A"), Color.parseColor("#FFB3C7")))
-            } else d.setColor(Palette.colors[i])
-            d.setStroke(dp(3), if (i == cfg.colorIndex) Color.WHITE else Color.parseColor("#33FFFFFF"))
-            v.background = d
-        }
-        if (::sizeBar.isInitialized) sizeBar.progress = (cfg.sizeFrac * 100).toInt() - 10
-        syncing = false
-    }
-
-    private fun select(v: TextView, sel: Boolean) {
-        (v.background as GradientDrawable).setColor(if (sel) ACCENT else CARD)
-    }
-
-    private fun onConfigChanged() {
-        Store.saveConfig(this, cfg)
-        preview.invalidate()
-        syncUi()
-    }
-
-    private fun showStatus(t: String?) {
-        if (t == null) status.visibility = View.GONE
-        else { status.text = t; status.visibility = View.VISIBLE }
-    }
-
-    // ------------------------------------------------------------------ presets
-
-    private fun buildPresetThumbs() {
-        val tw = dp(76)
-        val th = tw * screenH / screenW
-        val is24 = DateFormat.is24HourFormat(this)
-        Thread {
-            for (i in Presets.names.indices) {
-                val (b, f) = Presets.generate(i, tw, th)
-                val thumb = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
-                DepthRenderer().draw(Canvas(thumb), tw, th, b, f, ClockConfig(showDate = false), Calendar.getInstance(), is24)
-                runOnUiThread {
-                    val box = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        gravity = Gravity.CENTER_HORIZONTAL
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) }
-                        setOnClickListener { applyPreset(i) }
-                    }
-                    box.addView(ImageView(this).apply {
-                        setImageBitmap(thumb)
-                        scaleType = ImageView.ScaleType.CENTER_CROP
-                        clipToOutline = true
-                        background = round(CARD, dp(10))
-                        layoutParams = LinearLayout.LayoutParams(tw, th)
+        override fun getView(p: Int, convert: View?, parent: ViewGroup): View {
+            val d = { v: Int -> Ui.dp(ctx, v) }
+            val tile = (convert as? FrameLayout) ?: FrameLayout(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(Ui.MATCH, d(118))
+                background = Ui.round(Ui.SURFACE, d(22).toFloat())
+                clipToOutline = true
+                addView(ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; id = 1 })
+                addView(View(ctx).apply {
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(Color.TRANSPARENT, Color.argb(200, 0, 0, 0))
+                    )
+                })
+                addView(Ui.text(ctx, "", 19f, Ui.TEXT, Ui.bold).apply { id = 2 },
+                    FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM or Gravity.START).apply {
+                        leftMargin = d(14); bottomMargin = d(12)
                     })
-                    box.addView(TextView(this).apply {
-                        text = Presets.names[i]; setTextColor(SUB); textSize = 11f
-                        setPadding(0, dp(4), 0, 0)
-                    })
-                    presetRow.addView(box)
+                addView(Ui.text(ctx, "", 13f, Ui.TEXT, Ui.bold).apply {
+                    id = 3
+                    background = Ui.round(Color.argb(170, 0, 0, 0), d(14).toFloat())
+                    setPadding(d(10), d(4), d(10), d(4))
+                }, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM or Gravity.END).apply {
+                    rightMargin = d(10); bottomMargin = d(10)
+                })
+            }
+            val c = list[p]
+            tile.findViewById<TextView>(2).text = c.name
+            tile.findViewById<TextView>(3).text = c.items.size.toString()
+            Images.load(ctx, c.items.first().thumbUrl, tile.findViewById(1), 360)
+            return tile
+        }
+    }
+
+    // ------------------------------------------------------------ my photos tab
+
+    private fun recentDir() = File(filesDir, "recent").apply { mkdirs() }
+
+    private fun photosPage(): View {
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        page.addView(header("My ", "Photos"))
+
+        val add = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.ripple(Ui.round(Ui.SURFACE, dp(20).toFloat()))
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            setOnClickListener { pickPhoto() }
+        }
+        val circle = FrameLayout(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.ACCENT) }
+        }
+        circle.addView(Ui.icon(this, R.drawable.ic_add, 26, Color.BLACK), FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+        add.addView(circle, LinearLayout.LayoutParams(dp(48), dp(48)))
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
+        texts.addView(Ui.text(this, "Choose a photo", 17f, Ui.TEXT, Ui.bold))
+        texts.addView(Ui.text(this, "From your gallery or downloads. The subject is cut out automatically.", 13f, Ui.SUB))
+        add.addView(texts)
+        page.addView(add, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { setMargins(dp(16), 0, dp(16), dp(8)) })
+
+        val files = recentDir().listFiles { f -> f.name.endsWith(".jpg") }?.sortedByDescending { it.lastModified() } ?: emptyList()
+        if (files.isEmpty()) {
+            page.addView(Ui.text(this, "Photos you use will show up here.", 14f, Ui.SUB).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(40), 0, 0)
+            }, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+            return page
+        }
+        page.addView(Ui.text(this, "Recent", 15f, Ui.TEXT, Ui.bold).apply { setPadding(dp(20), dp(14), 0, dp(10)) })
+        val grid = GridView(this).apply {
+            numColumns = 3
+            horizontalSpacing = dp(8); verticalSpacing = dp(8)
+            setPadding(dp(16), 0, dp(16), dp(16)); clipToPadding = false
+            selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+        }
+        val screen = Ui.screenSize(this)
+        val cellH = ((resources.displayMetrics.widthPixels - dp(48)) / 3) * screen.y / screen.x
+        grid.adapter = object : BaseAdapter() {
+            override fun getCount() = files.size
+            override fun getItem(p: Int) = files[p]
+            override fun getItemId(p: Int) = p.toLong()
+            override fun getView(p: Int, convert: View?, parent: ViewGroup): View {
+                val iv = (convert as? ImageView) ?: ImageView(this@MainActivity).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = Ui.round(Ui.SURFACE, dp(14).toFloat()); clipToOutline = true
+                    layoutParams = ViewGroup.LayoutParams(Ui.MATCH, cellH)
                 }
+                val f = files[p]
+                iv.tag = f.path
+                iv.setImageDrawable(null)
+                Thread {
+                    val b = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 })
+                    iv.post { if (iv.tag == f.path) iv.setImageBitmap(b) }
+                }.start()
+                return iv
             }
-        }.start()
+        }
+        grid.setOnItemClickListener { _, _, pos, _ ->
+            startActivity(Intent(this, EditorActivity::class.java).putExtra("file", files[pos].path))
+        }
+        page.addView(grid, LinearLayout.LayoutParams(Ui.MATCH, 0, 1f))
+        return page
     }
-
-    private fun applyPreset(i: Int, firstRun: Boolean = false) {
-        showStatus("Loading ${Presets.names[i]}…")
-        val w = min(screenW, 1440)
-        val h = w * screenH / screenW
-        Thread {
-            val (b, f) = Presets.generate(i, w, h)
-            Store.saveImages(this, b, f)
-            runOnUiThread {
-                cfg.yFrac = 0.22f; cfg.sizeFrac = 0.30f; cfg.depthOn = true
-                if (firstRun) cfg.filterIndex = 0
-                preview.setImages(b, f)
-                onConfigChanged()
-                showStatus(null)
-            }
-        }.start()
-    }
-
-    // ------------------------------------------------------------------ photo
 
     @Suppress("DEPRECATION")
     private fun pickPhoto() {
-        val intent = if (Build.VERSION.SDK_INT >= 33) {
-            Intent(MediaStore.ACTION_PICK_IMAGES)
-        } else {
-            Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) }
-        }
-        try {
-            startActivityForResult(intent, REQ_PHOTO)
-        } catch (e: ActivityNotFoundException) {
-            startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, REQ_PHOTO)
-        }
+        val intent = if (Build.VERSION.SDK_INT >= 33) Intent(MediaStore.ACTION_PICK_IMAGES)
+        else Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) }
+        try { startActivityForResult(intent, REQ_PHOTO) }
+        catch (e: Exception) { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, REQ_PHOTO) }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_PHOTO && resultCode == RESULT_OK) {
-            data?.data?.let { processPhoto(it) }
+            data?.data?.let { startActivity(Intent(this, EditorActivity::class.java).setData(it)) }
         }
     }
 
-    private fun processPhoto(uri: Uri) {
-        showStatus("✨ Finding the subject…")
-        val maxSide = min(max(screenH, 1920), 2600)
-        Thread {
-            val bmp = try { ImageUtil.decode(this, uri, maxSide) } catch (e: Throwable) { null }
-            runOnUiThread {
-                if (bmp == null) {
-                    showStatus(null); toast("Couldn't open that photo"); return@runOnUiThread
-                }
-                Segmenter.extract(bmp) { fg, err ->
-                    showStatus("Saving…")
-                    Thread {
-                        Store.saveImages(this, bmp, fg)
-                        runOnUiThread {
-                            preview.setImages(bmp, fg)
-                            showStatus(null)
-                            if (fg == null) {
-                                AlertDialog.Builder(this)
-                                    .setMessage((err ?: "No subject found.") + "\n\nThe clock will show on top of the photo without depth.")
-                                    .setPositiveButton("OK", null).show()
-                            } else toast("Depth ready! Drag the clock so the subject overlaps it.")
-                        }
-                    }.start()
-                }
+    // ------------------------------------------------------------ settings tab
+
+    private fun settingsPage(): View {
+        val scroll = ScrollView(this)
+        val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(30)) }
+        scroll.addView(c)
+        c.addView(header("Settings"))
+
+        c.addView(card(listOf(
+            row("Edit current wallpaper", "Change the clock, font and colours of what's applied now") {
+                if (Store.hasImages(this)) startActivity(Intent(this, EditorActivity::class.java).putExtra("current", true))
+                else Toast.makeText(this, "Pick a wallpaper first", Toast.LENGTH_SHORT).show()
             }
-        }.start()
+        )))
+
+        c.addView(section("Always-On display"))
+        val sw = Switch(this)
+        aodSwitch = sw
+        c.addView(card(listOf(
+            switchRow("Depth clock when screen turns off", "Black screen with a glowing outline", AodPrefs.enabled(this), sw) { setAod(it, sw) },
+            switchRow("Only while charging", "Saves battery", AodPrefs.chargingOnly(this)) { AodPrefs.setChargingOnly(this, it) },
+            chipsRow("Look", listOf("Glowing outline", "Dimmed photo"), AodPrefs.style(this)) { AodPrefs.setStyle(this, it) },
+            switchRow("Wake-up animation", "Outline turns into your wallpaper when the screen turns on", AodPrefs.wakeAnim(this)) { AodPrefs.setWakeAnim(this, it) },
+            row("Preview Always-On", "Double-tap it to see the unlock transition") { startActivity(Intent(this, AodActivity::class.java)) },
+        )))
+
+        c.addView(section("Tips"))
+        c.addView(card(listOf(
+            Ui.text(this, "• Moto still shows its own small clock on the lock screen. Pick the smallest clock style in Settings → Display → Lock screen.\n\n" +
+                    "• For Always-On, set Battery for Depth Clock to \"Unrestricted\" and turn off Moto's own Always-On display.\n\n" +
+                    "• You can also share any image to Depth Clock from your gallery or file manager.", 13.5f, Ui.SUB)
+                .apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }
+        )))
+        return scroll
     }
 
-    // ------------------------------------------------------------------ wallpaper & AOD
+    private fun section(t: String) = Ui.text(this, t, 14f, Ui.ACCENT, Ui.bold).apply { setPadding(dp(22), dp(18), 0, dp(8)) }
 
-    private fun setWallpaper() {
-        Store.saveConfig(this, cfg)
-        val info = WallpaperManager.getInstance(this).wallpaperInfo
-        if (info != null && info.packageName == packageName) {
-            toast("Updated! Lock your phone to see it.")
-            return
+    private fun card(rows: List<View>): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.round(Ui.SURFACE, dp(20).toFloat())
+            clipToOutline = true
         }
-        val component = ComponentName(this, DepthWallpaperService::class.java)
-        try {
-            startActivity(
-                Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
-                    .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component)
-            )
-            toast("Tap 'Set wallpaper' → choose 'Home and lock screen'")
-        } catch (e: Exception) {
-            try {
-                startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
-                toast("Pick 'Depth Clock' from the list")
-            } catch (e2: Exception) {
-                toast("Open Settings → Wallpaper → Live wallpapers → Depth Clock")
-            }
+        rows.forEachIndexed { i, v ->
+            if (i > 0) box.addView(View(this).apply { setBackgroundColor(Color.parseColor("#1F1F24")) }, LinearLayout.LayoutParams(Ui.MATCH, 1))
+            box.addView(v)
         }
+        box.layoutParams = LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { setMargins(dp(16), 0, dp(16), 0) }
+        return box
     }
 
-    private fun setAod(on: Boolean) {
+    private fun textBlock(title: String, sub: String): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(Ui.text(this@MainActivity, title, 15.5f, Ui.TEXT))
+        if (sub.isNotEmpty()) addView(Ui.text(this@MainActivity, sub, 12.5f, Ui.SUB))
+    }
+
+    private fun row(title: String, sub: String, onClick: () -> Unit): View = textBlock(title, sub).apply {
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        background = Ui.ripple(null, android.graphics.drawable.ColorDrawable(Color.WHITE))
+        setOnClickListener { onClick() }
+    }
+
+    private fun switchRow(title: String, sub: String, checked: Boolean, sw: Switch = Switch(this), onToggle: (Boolean) -> Unit): View {
+        val r = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(12), dp(12))
+        }
+        r.addView(textBlock(title, sub), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        sw.isChecked = checked
+        sw.thumbTintList = android.content.res.ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Ui.ACCENT, Color.LTGRAY)
+        )
+        sw.trackTintList = android.content.res.ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Color.argb(120, 255, 122, 61), Color.DKGRAY)
+        )
+        var fromUser = false
+        sw.setOnTouchListener { _, _ -> fromUser = true; false }
+        sw.setOnCheckedChangeListener { _, v -> if (fromUser) { fromUser = false; onToggle(v) } }
+        r.addView(sw)
+        r.setOnClickListener { fromUser = true; sw.toggle() }
+        return r
+    }
+
+    private fun chipsRow(title: String, names: List<String>, selected: Int, onPick: (Int) -> Unit): View {
+        val r = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(14)) }
+        r.addView(Ui.text(this, title, 15.5f, Ui.TEXT).apply { setPadding(0, 0, 0, dp(8)) })
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val views = mutableListOf<TextView>()
+        names.forEachIndexed { i, n ->
+            val ch = Ui.chip(this, n) { onPick(i); views.forEachIndexed { k, v -> Ui.setChipSelected(v, k == i) } }
+            views.add(ch); chips.addView(ch)
+        }
+        views.forEachIndexed { k, v -> Ui.setChipSelected(v, k == selected) }
+        r.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
+        return r
+    }
+
+    private fun setAod(on: Boolean, sw: Switch) {
         if (on && Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
-            AlertDialog.Builder(this)
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("One permission needed")
-                .setMessage("To show the clock when the screen turns off, allow \"Display over other apps\" for Depth Clock on the next screen, then come back.")
+                .setMessage("Allow \"Display over other apps\" for Depth Clock on the next screen, then come back.")
                 .setPositiveButton("Open settings") { _, _ ->
                     AodPrefs.setEnabled(this, true)
                     startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                 }
-                .setNegativeButton("Cancel") { _, _ -> syncAodSwitch() }
-                .setOnCancelListener { syncAodSwitch() }
+                .setNegativeButton("Cancel") { _, _ -> sw.isChecked = false }
+                .setOnCancelListener { sw.isChecked = false }
                 .show()
             return
         }
         AodPrefs.setEnabled(this, on)
         if (on) {
-            try { AodPrefs.startService(this); toast("Always-On is on. Lock your phone to try it.") }
-            catch (e: Exception) { toast("Couldn't start Always-On: ${e.message}") }
+            try { AodPrefs.startService(this); Toast.makeText(this, "Always-On is on. Lock your phone to try it.", Toast.LENGTH_LONG).show() }
+            catch (e: Exception) { Toast.makeText(this, "Couldn't start Always-On: ${e.message}", Toast.LENGTH_LONG).show() }
         } else AodPrefs.stopService(this)
     }
 
-    private fun syncAodSwitch() {
-        val wanted = AodPrefs.enabled(this)
+    private fun syncAod(sw: Switch) {
         val allowed = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
-        val on = wanted && allowed
-        syncing = true
-        aodSwitch.isChecked = on
-        syncing = false
-        if (on) {
-            try { AodPrefs.startService(this) } catch (e: Exception) {}
-        }
+        val on = AodPrefs.enabled(this) && allowed
+        sw.isChecked = on
+        if (on) try { AodPrefs.startService(this) } catch (e: Exception) {}
     }
-
-    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
 }

@@ -9,10 +9,13 @@ import java.io.FileOutputStream
 
 /** All user choices for the clock. Positions/sizes are fractions so they work on any screen size. */
 data class ClockConfig(
-    var fontIndex: Int = 4,
-    var sizeFrac: Float = 0.30f,   // clock text size as a fraction of screen width
-    var yFrac: Float = 0.22f,      // vertical centre of the clock as a fraction of screen height
-    var colorIndex: Int = 1,
+    var fontIndex: Int = 0,
+    var sizeFrac: Float = 0.40f,   // clock text size as a fraction of screen width
+    var yFrac: Float = 0.28f,      // vertical centre of the clock as a fraction of screen height
+    var xFrac: Float = 0.5f,       // horizontal centre of the clock as a fraction of screen width
+    var layout: Int = ClockLayouts.STACKED,
+    var color2Index: Int = -1,     // minutes colour, -1 = same as hours
+    var colorIndex: Int = 0,
     var styleIndex: Int = 0,
     var filterIndex: Int = 0,
     var depthOn: Boolean = true,
@@ -28,10 +31,13 @@ object Store {
     fun loadConfig(c: Context): ClockConfig {
         val p = prefs(c)
         return ClockConfig(
-            fontIndex = p.getInt("font", 4),
-            sizeFrac = p.getFloat("size", 0.30f),
-            yFrac = p.getFloat("y", 0.22f),
-            colorIndex = p.getInt("color", 1),
+            fontIndex = p.getInt("font2", 0),
+            sizeFrac = p.getFloat("size2", 0.40f),
+            yFrac = p.getFloat("y2", 0.28f),
+            xFrac = p.getFloat("x2", 0.5f),
+            layout = p.getInt("layout", ClockLayouts.STACKED),
+            color2Index = p.getInt("color2", -1),
+            colorIndex = p.getInt("color", 0),
             styleIndex = p.getInt("style", 0),
             filterIndex = p.getInt("filter", 0),
             depthOn = p.getBoolean("depth", true),
@@ -41,9 +47,12 @@ object Store {
 
     fun saveConfig(c: Context, cfg: ClockConfig) {
         prefs(c).edit()
-            .putInt("font", cfg.fontIndex)
-            .putFloat("size", cfg.sizeFrac)
-            .putFloat("y", cfg.yFrac)
+            .putInt("font2", cfg.fontIndex)
+            .putFloat("size2", cfg.sizeFrac)
+            .putFloat("y2", cfg.yFrac)
+            .putFloat("x2", cfg.xFrac)
+            .putInt("layout", cfg.layout)
+            .putInt("color2", cfg.color2Index)
             .putInt("color", cfg.colorIndex)
             .putInt("style", cfg.styleIndex)
             .putInt("filter", cfg.filterIndex)

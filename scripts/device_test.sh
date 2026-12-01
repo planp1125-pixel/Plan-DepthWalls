@@ -3,6 +3,7 @@
 set -x
 OUT=test-out
 PKG=com.mydepth.clock
+BASE=https://raw.githubusercontent.com/planp1125-pixel/Plan-DepthWalls/main/wallpapers
 mkdir -p $OUT
 shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
 
@@ -11,48 +12,57 @@ adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
 adb shell settings put system screen_off_timeout 1800000
 adb shell input keyevent 224; adb shell wm dismiss-keyguard; sleep 2
-
-# 1. Main screen (first run auto-loads the Alpine Sunset preset)
 adb logcat -c
+
+# 1. Home: categories
 adb shell am start -W -n $PKG/.MainActivity
-sleep 15
-shot 01_main
-adb shell input swipe 540 2100 540 1100 400; sleep 2; shot 02_main_scrolled
-adb shell input swipe 540 2100 540 1100 400; sleep 2; shot 03_main_scrolled_more
+sleep 15; shot 01_home_categories
+adb shell input swipe 540 1800 540 700 400; sleep 3; shot 02_home_scrolled
 
-# 2. Swipe the preview for a colour effect
-adb shell input swipe 540 2100 540 3000 300; adb shell input swipe 540 1100 540 2400 300; sleep 1
-adb shell input swipe 800 700 200 720 120; sleep 1; shot 04_after_swipe_filter
-adb shell input swipe 200 700 800 720 120; sleep 1
+# 2. A category grid
+adb shell am start -W -n $PKG/.CategoryActivity --es cat anime
+sleep 10; shot 03_category_anime
 
-# 3. Set as live wallpaper
-adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER \
-  --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT $PKG/.DepthWallpaperService
-sleep 8; shot 05_wallpaper_picker
-python3 scripts/tap_text.py "set wallpaper" "apply"; sleep 4; shot 06_after_set_tap
+# 3. Editor with a wallpaper (download + subject cut-out)
+adb shell am start -W -n $PKG/.EditorActivity --es url "$BASE/anime/anime-01.jpg"
+sleep 40; shot 04_editor
+python3 scripts/tap_text.py "font"; sleep 2; shot 05_editor_font
+python3 scripts/tap_text.py "color"; sleep 2; shot 06_editor_color
+python3 scripts/tap_text.py "color"; sleep 1
+adb shell input swipe 900 1900 200 1920 120; sleep 1; shot 07_editor_swipe_effect
+adb shell input swipe 200 1900 900 1920 120; sleep 1
+
+# 4. Apply -> system live wallpaper picker
+python3 scripts/tap_text.py "apply"; sleep 10; shot 08_wallpaper_picker
+python3 scripts/tap_text.py "set wallpaper" "apply"; sleep 4; shot 09_after_set_tap
 python3 scripts/tap_text.py "home and lock screen" "home and lock screens" "home & lock"; sleep 5
-adb shell input keyevent 3; sleep 3; shot 07_home
+adb shell input keyevent 3; sleep 3; shot 10_home_screen
 
-# 4. Wake-up animation on the lock screen
+# 5. Wake-up animation on the lock screen
 adb shell input keyevent 26; sleep 4
 adb shell screenrecord --time-limit 7 /sdcard/wake.mp4 &
 REC=$!; sleep 1.5
 adb shell input keyevent 224
 wait $REC; sleep 1
 adb pull /sdcard/wake.mp4 $OUT/wake.mp4
-shot 08_lock_screen
+shot 11_lock_screen
 
-# 5. Always-On screen and unlock transition
+# 6. Always-On screen and unlock transition
 adb shell wm dismiss-keyguard; sleep 2
 adb shell screenrecord --time-limit 12 /sdcard/aod.mp4 &
 REC=$!; sleep 1.5
 adb shell am start -n $PKG/.AodActivity
-sleep 5; shot 09_aod
+sleep 5; shot 12_aod
 adb shell am broadcast -a android.intent.action.USER_PRESENT
-sleep 1.5; shot 10_after_unlock
+sleep 1.5; shot 13_after_unlock
 wait $REC; sleep 1
 adb pull /sdcard/aod.mp4 $OUT/aod.mp4
 
+# 7. Settings + My Photos tabs
+adb shell am start -W -n $PKG/.MainActivity; sleep 3
+python3 scripts/tap_text.py "settings"; sleep 2; shot 14_settings
+python3 scripts/tap_text.py "my photos"; sleep 2; shot 15_my_photos
+
 adb logcat -d > $OUT/logcat_full.txt
-grep -iE "mydepth|AndroidRuntime|FATAL|depth" $OUT/logcat_full.txt | tail -300 > $OUT/logcat.txt
+grep -iE "mydepth|AndroidRuntime|FATAL|mlkit|segment" $OUT/logcat_full.txt | tail -300 > $OUT/logcat.txt
 true

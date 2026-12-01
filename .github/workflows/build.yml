@@ -37,8 +37,8 @@ jobs:
       - name: Publish APK to Releases (direct download link)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.${{ github.run_number }}
-          name: Depth Clock v1.1.${{ github.run_number }}
-          body: "Tap **DepthClock.apk** below to download and install."
+          tag_name: v1.2.${{ github.run_number }}
+          name: Depth Clock v1.2.${{ github.run_number }}
+          body: "Tap **DepthClock.apk** below to download and install. New in 1.2: black theme, wallpaper library with categories, stacked clock, new fonts, full-screen editor."
           files: DepthClock.apk
           make_latest: true

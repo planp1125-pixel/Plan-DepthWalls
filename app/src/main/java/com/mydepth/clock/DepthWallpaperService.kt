@@ -56,6 +56,7 @@ class DepthWallpaperService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
+            Fonts.init(this@DepthWallpaperService)
             cfg = Store.loadConfig(this@DepthWallpaperService)
             Store.prefs(this@DepthWallpaperService).registerOnSharedPreferenceChangeListener(this)
             val filter = IntentFilter().apply {
