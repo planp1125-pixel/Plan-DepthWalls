@@ -1,0 +1,12 @@
+[
+  {"id": "anime",     "name": "Anime"},
+  {"id": "abstract",  "name": "Abstract"},
+  {"id": "minimal",   "name": "Minimal"},
+  {"id": "cars",      "name": "Cars & Bikes"},
+  {"id": "animals",   "name": "Animals"},
+  {"id": "nature",    "name": "Nature"},
+  {"id": "space",     "name": "Space"},
+  {"id": "neon",      "name": "Neon City"},
+  {"id": "aesthetic", "name": "Aesthetic"},
+  {"id": "heroes",    "name": "Heroes"}
+]

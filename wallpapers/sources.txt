@@ -1,0 +1,2 @@
+# category|id|export-url   (processed by .github/workflows/import-wallpapers.yml)
+anime|anime-01|https://export-download.canva.com/Ex6WQ/DAHcfxEx6WQ/-1/0/0001-8682338097704301460.jpg?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAQYCGKMUH7IWBH45X%2F20261130%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261130T194248Z&X-Amz-Expires=76168&X-Amz-Signature=00c99b50ac14721ec963750690cda7214cbdfed014cc0a72bc4cb52152409110&X-Amz-SignedHeaders=host%3Bx-amz-expected-bucket-owner&response-expires=Tue%2C%2001%20Dec%202026%2016%3A52%3A16%20GMT

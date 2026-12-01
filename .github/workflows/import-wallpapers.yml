@@ -1,0 +1,30 @@
+name: Import wallpapers
+
+on:
+  push:
+    paths:
+      - "wallpapers/sources.txt"
+      - "wallpapers/categories.json"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and process wallpapers
+        run: |
+          sudo apt-get install -y imagemagick > /dev/null 2>&1 || true
+          python3 scripts/import_wallpapers.py
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add wallpapers
+          git diff --cached --quiet && exit 0
+          git commit -m "Import wallpapers [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
