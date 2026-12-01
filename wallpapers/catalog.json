@@ -104,11 +104,6 @@
      "id": "nature-02",
      "hd": "nature/nature-02.jpg",
      "thumb": "nature/thumbs/nature-02.jpg"
-    },
-    {
-     "id": "nature-03",
-     "hd": "nature/nature-03.jpg",
-     "thumb": "nature/thumbs/nature-03.jpg"
     }
    ]
   },
@@ -125,11 +120,6 @@
      "id": "space-02",
      "hd": "space/space-02.jpg",
      "thumb": "space/thumbs/space-02.jpg"
-    },
-    {
-     "id": "space-03",
-     "hd": "space/space-03.jpg",
-     "thumb": "space/thumbs/space-03.jpg"
     }
    ]
   },
@@ -141,16 +131,6 @@
      "id": "neon-01",
      "hd": "neon/neon-01.jpg",
      "thumb": "neon/thumbs/neon-01.jpg"
-    },
-    {
-     "id": "neon-02",
-     "hd": "neon/neon-02.jpg",
-     "thumb": "neon/thumbs/neon-02.jpg"
-    },
-    {
-     "id": "neon-03",
-     "hd": "neon/neon-03.jpg",
-     "thumb": "neon/thumbs/neon-03.jpg"
     }
    ]
   },
