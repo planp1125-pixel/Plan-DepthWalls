@@ -39,9 +39,10 @@ object AodPrefs {
     fun style(c: Context) = Store.prefs(c).getInt("aod_style", 0)
     fun setStyle(c: Context, v: Int) = Store.prefs(c).edit().putInt("aod_style", v).apply()
 
-    /** Outline-to-photo animation on the lock screen when the screen turns on. */
-    fun wakeAnim(c: Context) = Store.prefs(c).getBoolean("wake_anim", true)
-    fun setWakeAnim(c: Context, v: Boolean) = Store.prefs(c).edit().putBoolean("wake_anim", v).apply()
+    /** Lock-screen wake animation: 0 off, 1 glowing outline, 2 depth motion, 3 live motion (falls back to depth motion). */
+    val wakeNames = listOf("Off", "Outline", "Depth motion", "Live motion")
+    fun wakeStyle(c: Context) = Store.prefs(c).getInt("wake_style", 3)
+    fun setWakeStyle(c: Context, v: Int) = Store.prefs(c).edit().putInt("wake_style", v).apply()
 
     fun isCharging(c: Context): Boolean =
         (c.getSystemService(Context.BATTERY_SERVICE) as BatteryManager).isCharging

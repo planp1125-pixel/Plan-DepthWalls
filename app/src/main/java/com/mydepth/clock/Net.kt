@@ -13,7 +13,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
-data class Wall(val id: String, val hdUrl: String, val thumbUrl: String)
+data class Wall(val id: String, val hdUrl: String, val thumbUrl: String, val motionUrl: String? = null)
 data class Category(val id: String, val name: String, val items: List<Wall>)
 
 /** The wallpaper library lives in the GitHub repo, so new wallpapers appear without an app update. */
@@ -48,7 +48,8 @@ object Catalog {
             val walls = ArrayList<Wall>()
             for (j in 0 until items.length()) {
                 val it = items.getJSONObject(j)
-                walls.add(Wall(it.getString("id"), BASE + it.getString("hd"), BASE + it.getString("thumb")))
+                val m = it.optString("motion", "")
+                walls.add(Wall(it.getString("id"), BASE + it.getString("hd"), BASE + it.getString("thumb"), if (m.isNotEmpty()) BASE + m else null))
             }
             if (walls.isNotEmpty()) out.add(Category(c.getString("id"), c.getString("name"), walls))
         }

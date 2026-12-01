@@ -11,8 +11,8 @@ android {
         applicationId = "com.mydepth.clock"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
 
     // Fixed key so every new build installs as an update over the old one.

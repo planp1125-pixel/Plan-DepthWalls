@@ -74,7 +74,7 @@ class CategoryActivity : Activity() {
                 }
             }
             grid.setOnItemClickListener { _, _, pos, _ ->
-                startActivity(Intent(this, EditorActivity::class.java).putExtra("url", cat.items[pos].hdUrl))
+                startActivity(Intent(this, EditorActivity::class.java).putExtra("url", cat.items[pos].hdUrl).putExtra("motion", cat.items[pos].motionUrl))
             }
         }
         val cached = Catalog.cached

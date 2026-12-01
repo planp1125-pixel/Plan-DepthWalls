@@ -28,7 +28,6 @@ class DepthRenderer {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
-    private val emptyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val src = Rect()
     private val dst = RectF()
     private val bounds = Rect()
@@ -40,28 +39,52 @@ class DepthRenderer {
     fun draw(
         c: Canvas, w: Int, h: Int,
         bg: Bitmap?, fg: Bitmap?,
-        cfg: ClockConfig, now: Calendar, is24: Boolean
+        cfg: ClockConfig, now: Calendar, is24: Boolean,
+        clockAlpha: Float = 1f
+    ) = drawLayered(c, w, h, bg, fg, cfg, now, is24, 1f, 1f, 0f, clockAlpha)
+
+    /**
+     * Background, clock and subject with their own zoom (for the depth-motion wake effect).
+     * fgShift moves the subject up/down as a fraction of height.
+     */
+    fun drawLayered(
+        c: Canvas, w: Int, h: Int,
+        bg: Bitmap?, fg: Bitmap?,
+        cfg: ClockConfig, now: Calendar, is24: Boolean,
+        bgScale: Float, fgScale: Float, fgShift: Float, clockAlpha: Float
     ) {
         if (w <= 0 || h <= 0) return
-        val filter = Filters.filter(cfg.filterIndex)
-        bitmapPaint.colorFilter = filter
+        bitmapPaint.colorFilter = Filters.filter(cfg.filterIndex)
 
         if (bg == null) {
             c.drawColor(Color.BLACK)
         } else {
+            c.save()
+            c.scale(bgScale, bgScale, w / 2f, h / 2f)
             centerCrop(bg.width, bg.height, w, h)
             c.drawBitmap(bg, src, dst, bitmapPaint)
+            c.restore()
         }
 
         val color = Palette.color(cfg.colorIndex, autoColorFor(bg))
-
-        if (cfg.depthOn && fg != null) {
-            drawClock(c, w, h, cfg, now, is24, color)
+        val depth = cfg.depthOn && fg != null
+        if (depth) clockWithAlpha(c, w, h, cfg, now, is24, color, clockAlpha)
+        if (fg != null) {
+            c.save()
+            c.translate(0f, fgShift * h)
+            c.scale(fgScale, fgScale, w / 2f, h / 2f)
             drawForeground(c, w, h, fg)
-        } else {
-            if (fg != null) drawForeground(c, w, h, fg)
-            drawClock(c, w, h, cfg, now, is24, color)
+            c.restore()
         }
+        if (!depth) clockWithAlpha(c, w, h, cfg, now, is24, color, clockAlpha)
+    }
+
+    private fun clockWithAlpha(c: Canvas, w: Int, h: Int, cfg: ClockConfig, now: Calendar, is24: Boolean, color: Int, a: Float) {
+        if (a <= 0.003f) { clockRect.setEmpty(); return }
+        if (a >= 0.997f) { drawClock(c, w, h, cfg, now, is24, color); return }
+        val l = c.saveLayerAlpha(0f, 0f, w.toFloat(), h.toFloat(), (a * 255).toInt())
+        drawClock(c, w, h, cfg, now, is24, color)
+        c.restoreToCount(l)
     }
 
     private val tintPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)

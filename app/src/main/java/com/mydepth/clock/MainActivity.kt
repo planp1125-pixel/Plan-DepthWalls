@@ -304,6 +304,16 @@ class MainActivity : Activity() {
             }
         )))
 
+        c.addView(section("Lock screen"))
+        c.addView(card(listOf(
+            chipsRow("Show clock on", listOf("Lock screen only", "Lock & home screen"), if (ClockPrefs.lockOnly(this)) 0 else 1) {
+                ClockPrefs.setLockOnly(this, it == 0)
+            },
+            chipsRow("Wake-up animation", AodPrefs.wakeNames, AodPrefs.wakeStyle(this)) { AodPrefs.setWakeStyle(this, it) },
+            Ui.text(this, "Depth motion: picture and subject glide into place, then the clock fades in.\nLive motion: wallpapers with a motion clip (wheels, rain…) move for a moment, then stop. Others use depth motion.", 12.5f, Ui.SUB)
+                .apply { setPadding(dp(16), 0, dp(16), dp(14)) },
+        )))
+
         c.addView(section("Daily wallpaper"))
         val dailyCats = listOf("all" to "All categories") + (Catalog.cached ?: emptyList()).map { it.id to it.name }
         val curCat = dailyCats.indexOfFirst { it.first == Daily.category(this) }.coerceAtLeast(0)
@@ -326,7 +336,6 @@ class MainActivity : Activity() {
             switchRow("Depth clock when screen turns off", "Black screen with a glowing outline", AodPrefs.enabled(this), sw) { setAod(it, sw) },
             switchRow("Only while charging", "Saves battery", AodPrefs.chargingOnly(this)) { AodPrefs.setChargingOnly(this, it) },
             chipsRow("Look", listOf("Glowing outline", "Dimmed photo"), AodPrefs.style(this)) { AodPrefs.setStyle(this, it) },
-            switchRow("Wake-up animation", "Outline turns into your wallpaper when the screen turns on", AodPrefs.wakeAnim(this)) { AodPrefs.setWakeAnim(this, it) },
             row("Preview Always-On", "Double-tap it to see the unlock transition") { startActivity(Intent(this, AodActivity::class.java)) },
         )))
 

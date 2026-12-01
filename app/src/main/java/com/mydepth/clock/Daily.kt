@@ -107,6 +107,8 @@ object Daily {
                                 val ch = AutoPlace.clockHeightFrac(cfg, scr.x, scr.y)
                                 AutoPlace.yFrac(fg, scr.x, scr.y, ch)?.let { cfg.yFrac = it }
                             }
+                            val mu = pick.motionUrl
+                            if (mu != null) Motion.prepare(c, mu) else Motion.clear(c)
                             Store.saveConfig(c, cfg)
                             Store.saveImages(c, b, fg)
                             val newHist = (listOf(pick.hdUrl) + history).take(max(1, pool.size - 1)).joinToString(",")

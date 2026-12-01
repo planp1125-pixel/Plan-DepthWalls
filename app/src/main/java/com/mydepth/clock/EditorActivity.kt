@@ -356,7 +356,11 @@ class EditorActivity : Activity() {
         setLoading("Applying…")
         val f = fg
         val c = cfg.copy()
+        val motion = intent.getStringExtra("motion")
+        val keepMotion = intent.getBooleanExtra("current", false)
         Thread {
+            if (motion != null) { runOnUiThread { setLoading("Preparing live motion…") }; Motion.prepare(this, motion) }
+            else if (!keepMotion) Motion.clear(this)
             Store.saveImages(this, b, f)
             Store.saveConfig(this, c)
             runOnUiThread {
