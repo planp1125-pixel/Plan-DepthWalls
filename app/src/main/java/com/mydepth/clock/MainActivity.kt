@@ -336,6 +336,10 @@ class MainActivity : Activity() {
             switchRow("Depth clock when screen turns off", "Black screen with a glowing outline", AodPrefs.enabled(this), sw) { setAod(it, sw) },
             switchRow("Only while charging", "Saves battery", AodPrefs.chargingOnly(this)) { AodPrefs.setChargingOnly(this, it) },
             chipsRow("Look", listOf("Glowing outline", "Dimmed photo"), AodPrefs.style(this)) { AodPrefs.setStyle(this, it) },
+            chipsRow("Turn off after (on battery)", AodPrefs.timeoutNames, AodPrefs.timeoutIndex(this)) { AodPrefs.setTimeoutIndex(this, it) },
+            chipsRow("Stop below battery", AodPrefs.minBatteryNames, AodPrefs.minBatteryIndex(this)) { AodPrefs.setMinBatteryIndex(this, it) },
+            Ui.text(this, "Also saves battery automatically: slowest screen refresh rate, and it switches off in a pocket or when the phone lies face-down. \"Glowing outline\" uses the least power on your OLED screen.", 12.5f, Ui.SUB)
+                .apply { setPadding(dp(16), 0, dp(16), dp(14)) },
             row("Preview Always-On", "Double-tap it to see the unlock transition") { startActivity(Intent(this, AodActivity::class.java)) },
         )))
 

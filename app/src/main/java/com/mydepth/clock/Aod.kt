@@ -44,6 +44,25 @@ object AodPrefs {
     fun wakeStyle(c: Context) = Store.prefs(c).getInt("wake_style", 3)
     fun setWakeStyle(c: Context, v: Int) = Store.prefs(c).edit().putInt("wake_style", v).apply()
 
+    /** Battery savers. */
+    val timeoutNames = listOf("15 min", "30 min", "1 hour", "Never")
+    private val timeoutMins = intArrayOf(15, 30, 60, 0)
+    fun timeoutIndex(c: Context) = Store.prefs(c).getInt("aod_timeout", 1)
+    fun setTimeoutIndex(c: Context, v: Int) = Store.prefs(c).edit().putInt("aod_timeout", v).apply()
+    fun timeoutMs(c: Context): Long = timeoutMins[timeoutIndex(c).coerceIn(0, 3)] * 60_000L
+
+    val minBatteryNames = listOf("Off", "15%", "30%", "50%")
+    private val minBatteryVals = intArrayOf(0, 15, 30, 50)
+    fun minBatteryIndex(c: Context) = Store.prefs(c).getInt("aod_min_batt", 2)
+    fun setMinBatteryIndex(c: Context, v: Int) = Store.prefs(c).edit().putInt("aod_min_batt", v).apply()
+    fun minBattery(c: Context) = minBatteryVals[minBatteryIndex(c).coerceIn(0, 3)]
+
+    fun batteryLevel(c: Context): Int =
+        (c.getSystemService(Context.BATTERY_SERVICE) as BatteryManager).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+
+    /** Too little battery (and not charging)? */
+    fun batteryTooLow(c: Context): Boolean = !isCharging(c) && minBattery(c) > 0 && batteryLevel(c) in 0 until minBattery(c)
+
     fun isCharging(c: Context): Boolean =
         (c.getSystemService(Context.BATTERY_SERVICE) as BatteryManager).isCharging
 
@@ -62,7 +81,10 @@ object AodPrefs {
 class AodService : Service() {
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) maybeShowAod()
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> maybeShowAod()
+                Intent.ACTION_USER_PRESENT -> AodActivity.suppressed = false
+            }
         }
     }
 
@@ -70,7 +92,7 @@ class AodService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_USER_PRESENT) }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, filter, Context.RECEIVER_EXPORTED)
         else registerReceiver(screenReceiver, filter)
     }
@@ -94,6 +116,8 @@ class AodService : Service() {
     private fun maybeShowAod() {
         if (!AodPrefs.enabled(this)) return
         if (AodPrefs.chargingOnly(this) && !AodPrefs.isCharging(this)) return
+        if (AodPrefs.batteryTooLow(this)) return
+        if (AodActivity.suppressed) return
         if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) return
         // User pressed power while the AOD was showing -> let the screen really go off.
         if (AodActivity.visible || SystemClock.elapsedRealtime() - AodActivity.lastVisibleAt < 2500) return
@@ -152,7 +176,11 @@ class AodActivity : Activity() {
     companion object {
         @Volatile var visible = false
         @Volatile var lastVisibleAt = 0L
+        /** Set when a battery saver closed Always-On; cleared on the next unlock. */
+        @Volatile var suppressed = false
     }
+
+    private fun saverStop() { suppressed = true; finishQuietly() }
 
     private lateinit var aodView: AodView
     private var leaving = false
@@ -206,6 +234,67 @@ class AodActivity : Activity() {
         else registerReceiver(receiver, filter)
     }
 
+    // ---------------- battery savers ----------------
+    private val saverHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var sensors: android.hardware.SensorManager? = null
+    private var near = false
+    private var faceDown = false
+    private var coveredSince = 0L
+
+    private val minuteCheck = object : Runnable {
+        override fun run() {
+            if (AodPrefs.batteryTooLow(this@AodActivity)) { saverStop(); return }
+            saverHandler.postDelayed(this, 60_000)
+        }
+    }
+
+    private val sensorListener = object : android.hardware.SensorEventListener {
+        override fun onSensorChanged(e: android.hardware.SensorEvent) {
+            when (e.sensor.type) {
+                android.hardware.Sensor.TYPE_PROXIMITY -> near = e.values[0] < minOf(e.sensor.maximumRange, 3f)
+                android.hardware.Sensor.TYPE_ACCELEROMETER -> faceDown = e.values[2] < -8f
+            }
+            val covered = near || faceDown
+            if (covered && coveredSince == 0L) coveredSince = SystemClock.elapsedRealtime()
+            if (!covered) coveredSince = 0L
+            // In a pocket or face-down for 2 s: stop, so the screen can really turn off.
+            if (covered && SystemClock.elapsedRealtime() - coveredSince > 2000) saverStop()
+        }
+        override fun onAccuracyChanged(s: android.hardware.Sensor, a: Int) {}
+    }
+
+    /** Ask the screen for its slowest refresh rate (e.g. 60 Hz instead of 120/144 Hz). */
+    @Suppress("DEPRECATION")
+    private fun lowestRefreshRate() {
+        if (Build.VERSION.SDK_INT < 23) return
+        try {
+            val d = windowManager.defaultDisplay
+            val cur = d.mode
+            val slow = d.supportedModes
+                .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                .minByOrNull { it.refreshRate } ?: return
+            window.attributes = window.attributes.apply { preferredDisplayModeId = slow.modeId }
+        } catch (e: Exception) {}
+    }
+
+    private fun startSavers() {
+        lowestRefreshRate()
+        val timeout = AodPrefs.timeoutMs(this)
+        if (timeout > 0 && !AodPrefs.isCharging(this)) saverHandler.postDelayed({ saverStop() }, timeout)
+        saverHandler.postDelayed(minuteCheck, 60_000)
+        sensors = getSystemService(android.hardware.SensorManager::class.java)
+        sensors?.let { sm ->
+            sm.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY)?.let { sm.registerListener(sensorListener, it, android.hardware.SensorManager.SENSOR_DELAY_NORMAL) }
+            sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(sensorListener, it, 1_000_000) }
+        }
+    }
+
+    private fun stopSavers() {
+        saverHandler.removeCallbacksAndMessages(null)
+        try { sensors?.unregisterListener(sensorListener) } catch (e: Exception) {}
+        sensors = null
+    }
+
     private fun setBrightness(v: Float) {
         window.attributes = window.attributes.apply { screenBrightness = v }
     }
@@ -234,9 +323,13 @@ class AodActivity : Activity() {
                 or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
     }
 
-    override fun onResume() { super.onResume(); visible = true; lastVisibleAt = SystemClock.elapsedRealtime() }
+    override fun onResume() {
+        super.onResume(); visible = true; lastVisibleAt = SystemClock.elapsedRealtime()
+        startSavers()
+    }
 
     override fun onPause() {
+        stopSavers()
         visible = false
         lastVisibleAt = SystemClock.elapsedRealtime()
         super.onPause()
