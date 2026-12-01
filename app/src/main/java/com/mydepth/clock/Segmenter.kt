@@ -64,10 +64,13 @@ object Segmenter {
             .addOnSuccessListener { result ->
                 val fg = result.foregroundBitmap
                 if (fg != null && hasContent(fg)) {
-                    val out = if (fg.width != input.width || fg.height != input.height) {
-                        Bitmap.createScaledBitmap(fg, input.width, input.height, true)
-                    } else fg
-                    main.post { callback(out, null) }
+                    Thread {
+                        val scaled = if (fg.width != input.width || fg.height != input.height) {
+                            Bitmap.createScaledBitmap(fg, input.width, input.height, true)
+                        } else fg
+                        val out = try { fillHoles(scaled, input) } catch (e: Throwable) { scaled }
+                        main.post { callback(out, null) }
+                    }.start()
                 } else {
                     selfie(input, image, null, callback)
                 }
@@ -88,7 +91,7 @@ object Segmenter {
         seg.process(image)
             .addOnSuccessListener { mask ->
                 Thread {
-                    val fg = try { applyMask(input, mask) } catch (e: Throwable) { null }
+                    val fg = try { applyMask(input, mask)?.let { fillHoles(it, input) } } catch (e: Throwable) { null }
                     main.post {
                         if (fg != null) callback(fg, null)
                         else callback(null, explain(firstError))
@@ -129,6 +132,50 @@ object Segmenter {
         return if (out.width != input.width || out.height != input.height) {
             Bitmap.createScaledBitmap(out, input.width, input.height, true)
         } else out
+    }
+
+    /**
+     * Fills see-through holes inside the subject (e.g. around eyes or between fingers),
+     * so the clock never shows through the face. Anything transparent that is not
+     * connected to the picture's border is treated as part of the subject.
+     */
+    fun fillHoles(fg: Bitmap, bg: Bitmap): Bitmap {
+        val w = fg.width
+        val h = fg.height
+        val px = IntArray(w * h)
+        fg.getPixels(px, 0, w, 0, 0, w, h)
+        val outside = BooleanArray(w * h)
+        val queue = IntArray(w * h)
+        var head = 0
+        var tail = 0
+        fun seed(i: Int) {
+            if (!outside[i] && (px[i] ushr 24) < 128) { outside[i] = true; queue[tail++] = i }
+        }
+        for (x in 0 until w) { seed(x); seed((h - 1) * w + x) }
+        for (y in 0 until h) { seed(y * w); seed(y * w + w - 1) }
+        while (head < tail) {
+            val i = queue[head++]
+            val x = i % w
+            if (x > 0) seed(i - 1)
+            if (x < w - 1) seed(i + 1)
+            if (i >= w) seed(i - w)
+            if (i < w * (h - 1)) seed(i + w)
+        }
+        var bgPx: IntArray? = null
+        var changed = 0
+        for (i in 0 until w * h) {
+            if (!outside[i] && (px[i] ushr 24) < 128) {
+                if (bgPx == null) {
+                    bgPx = IntArray(w * h)
+                    val b = if (bg.width == w && bg.height == h) bg else Bitmap.createScaledBitmap(bg, w, h, true)
+                    b.getPixels(bgPx, 0, w, 0, 0, w, h)
+                }
+                px[i] = bgPx[i] or (0xFF shl 24)
+                changed++
+            }
+        }
+        if (changed == 0) return fg
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
     private fun hasContent(b: Bitmap): Boolean {

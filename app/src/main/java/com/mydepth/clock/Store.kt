@@ -11,7 +11,7 @@ import java.io.FileOutputStream
 data class ClockConfig(
     var fontIndex: Int = 0,
     var sizeFrac: Float = 0.40f,   // clock text size as a fraction of screen width
-    var yFrac: Float = 0.28f,      // vertical centre of the clock as a fraction of screen height
+    var yFrac: Float = 0.30f,      // vertical centre of the clock as a fraction of screen height
     var xFrac: Float = 0.5f,       // horizontal centre of the clock as a fraction of screen width
     var layout: Int = ClockLayouts.STACKED,
     var color2Index: Int = -1,     // minutes colour, -1 = same as hours
@@ -33,7 +33,7 @@ object Store {
         return ClockConfig(
             fontIndex = p.getInt("font2", 0),
             sizeFrac = p.getFloat("size2", 0.40f),
-            yFrac = p.getFloat("y2", 0.28f),
+            yFrac = p.getFloat("y2", 0.30f),
             xFrac = p.getFloat("x2", 0.5f),
             layout = p.getInt("layout", ClockLayouts.STACKED),
             color2Index = p.getInt("color2", -1),

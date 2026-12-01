@@ -1,14 +1,15 @@
 """Tap the on-screen element whose text (or description) matches argv[1..]. Used by the emulator test."""
 import re, subprocess, sys, time
 
-wanted = [a.lower() for a in sys.argv[1:]]
+once = "--once" in sys.argv
+wanted = [a.lower() for a in sys.argv[1:] if a != "--once"]
 node_re = re.compile(r'<node [^>]*>')
 
 def attr(node, name):
     m = re.search(name + r'="([^"]*)"', node)
     return m.group(1) if m else ""
 
-for attempt in range(4):
+for attempt in range(1 if once else 4):
     subprocess.run(["adb", "shell", "uiautomator", "dump", "/sdcard/ui.xml"], capture_output=True)
     xml = subprocess.run(["adb", "shell", "cat", "/sdcard/ui.xml"], capture_output=True, text=True).stdout
     with open("test-out/ui_dump_last.xml", "w") as f:
@@ -27,6 +28,6 @@ for attempt in range(4):
         subprocess.run(["adb", "shell", "input", "tap", str(best[1]), str(best[2])])
         print("tapped", best)
         sys.exit(0)
-    time.sleep(2)
+    if not once: time.sleep(2)
 print("NOT FOUND:", wanted)
 sys.exit(1)

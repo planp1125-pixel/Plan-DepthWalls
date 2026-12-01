@@ -5,13 +5,17 @@ OUT=test-out
 PKG=com.mydepth.clock
 BASE=https://raw.githubusercontent.com/planp1125-pixel/Plan-DepthWalls/main/wallpapers
 mkdir -p $OUT
-shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
+dismiss() { python3 scripts/tap_text.py --once "wait" > /dev/null 2>&1; }
+shot() { dismiss; adb exec-out screencap -p > "$OUT/$1.png"; }
 
 adb root; sleep 4; adb wait-for-device
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
 adb shell settings put system screen_off_timeout 1800000
 adb shell input keyevent 224; adb shell wm dismiss-keyguard; sleep 2
+adb shell settings put global hide_error_dialogs 1
+adb shell settings put secure immersive_mode_confirmations confirmed
+adb shell am force-stop com.google.android.apps.nexuslauncher; sleep 5; dismiss
 adb logcat -c
 
 # 1. Home: categories
@@ -26,16 +30,16 @@ sleep 10; shot 03_category_anime
 # 3. Editor with a wallpaper (download + subject cut-out)
 adb shell am start -W -n $PKG/.EditorActivity --es url "$BASE/anime/anime-01.jpg"
 sleep 40; shot 04_editor
-python3 scripts/tap_text.py "font"; sleep 2; shot 05_editor_font
+dismiss; python3 scripts/tap_text.py "font"; sleep 2; shot 05_editor_font
 python3 scripts/tap_text.py "color"; sleep 2; shot 06_editor_color
 python3 scripts/tap_text.py "color"; sleep 1
 adb shell input swipe 900 1900 200 1920 120; sleep 1; shot 07_editor_swipe_effect
 adb shell input swipe 200 1900 900 1920 120; sleep 1
 
 # 4. Apply -> system live wallpaper picker
-python3 scripts/tap_text.py "apply"; sleep 10; shot 08_wallpaper_picker
-python3 scripts/tap_text.py "set wallpaper" "apply"; sleep 4; shot 09_after_set_tap
-python3 scripts/tap_text.py "home and lock screen" "home and lock screens" "home & lock"; sleep 5
+dismiss; python3 scripts/tap_text.py "apply"; sleep 25; shot 08_wallpaper_picker
+dismiss; python3 scripts/tap_text.py "set wallpaper" "apply"; sleep 5; shot 09_after_set_tap
+dismiss; python3 scripts/tap_text.py "home and lock screen" "home and lock screens" "home & lock"; sleep 6
 adb shell input keyevent 3; sleep 3; shot 10_home_screen
 
 # 5. Wake-up animation on the lock screen
@@ -59,7 +63,7 @@ wait $REC; sleep 1
 adb pull /sdcard/aod.mp4 $OUT/aod.mp4
 
 # 7. Settings + My Photos tabs
-adb shell am start -W -n $PKG/.MainActivity; sleep 3
+adb shell am start -W -n $PKG/.MainActivity --activity-clear-task; sleep 4
 python3 scripts/tap_text.py "settings"; sleep 2; shot 14_settings
 python3 scripts/tap_text.py "my photos"; sleep 2; shot 15_my_photos
 

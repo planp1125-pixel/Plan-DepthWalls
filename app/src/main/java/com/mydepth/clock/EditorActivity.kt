@@ -228,8 +228,9 @@ class EditorActivity : Activity() {
         val topScreen = ((top.toFloat() / sh) * f.height * scale - offY) / vh
 
         val clockH = (preview.renderer.clockRect.height() / vh).takeIf { it > 0.02f } ?: 0.28f
-        var y = topScreen - clockH * 0.12f
-        y = y.coerceIn(0.07f + clockH / 2f, 0.62f)
+        // Hours stay fully visible; the subject covers only the lower part of the minutes.
+        var y = topScreen - clockH * 0.30f
+        y = y.coerceIn(0.11f + clockH / 2f, 0.62f)
         cfg.yFrac = y
         cfg.xFrac = 0.5f
         if (!cfg.depthOn) { cfg.depthOn = true; syncDepthLabel() }

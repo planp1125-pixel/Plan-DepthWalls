@@ -94,7 +94,7 @@ class DepthPreviewView(ctx: Context) : View(ctx) {
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
             if (scaleDetector.isInProgress || e2.pointerCount > 1 || !dragging || width == 0) return false
             cfg.xFrac = (cfg.xFrac - distanceX / width).coerceIn(0.12f, 0.88f)
-            cfg.yFrac = (cfg.yFrac - distanceY / height).coerceIn(0.08f, 0.9f)
+            cfg.yFrac = (cfg.yFrac - distanceY / height).coerceIn(0.1f, 0.9f)
             // gentle snap to centre line
             if (abs(cfg.xFrac - 0.5f) < 0.015f) cfg.xFrac = 0.5f
             invalidate(); onChange?.invoke()
