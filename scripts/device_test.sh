@@ -43,6 +43,7 @@ dismiss; python3 scripts/tap_text.py "home screen and lock screen" "home and loc
 adb shell input keyevent 3; sleep 3; shot 10_home_screen
 
 # 5. Living lock screen: wake, record the moving lock screen, then unlock (motion should stop, clock hidden)
+adb shell locksettings set-disabled false; sleep 1
 adb shell input keyevent 26; sleep 4
 adb shell input keyevent 224; sleep 0.3
 adb shell screenrecord --time-limit 8 /sdcard/wake.mp4 &
