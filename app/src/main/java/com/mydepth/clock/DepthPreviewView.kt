@@ -31,6 +31,9 @@ class DepthPreviewView(ctx: Context) : View(ctx) {
     var onChange: (() -> Unit)? = null
 
     val renderer = DepthRenderer()
+    private val scene = LivingScene()
+    /** Wallpaper category (for the Auto motion effect). */
+    var fxCategory: String? = null
     private var label: String? = null
     private var showBox = false
     private var dragging = false
@@ -130,7 +133,15 @@ class DepthPreviewView(ctx: Context) : View(ctx) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        renderer.draw(canvas, width, height, bg, fg, cfg, Calendar.getInstance(), DateFormat.is24HourFormat(context))
+        val fx = if (cfg.fxType == Fx.AUTO) Fx.forCategory(fxCategory) else cfg.fxType
+        scene.setType(fx)
+        if (fx != Fx.OFF && bg != null) {
+            scene.draw(canvas, width, height, renderer, bg, fg, cfg, Calendar.getInstance(),
+                DateFormat.is24HourFormat(context), android.os.SystemClock.uptimeMillis(), 1f, 1f, false)
+            postInvalidateDelayed(33)
+        } else {
+            renderer.draw(canvas, width, height, bg, fg, cfg, Calendar.getInstance(), DateFormat.is24HourFormat(context))
+        }
 
         if (showBox) {
             box.set(renderer.clockRect)

@@ -96,6 +96,7 @@ class EditorActivity : Activity() {
         tools.addView(Ui.toolButton(this, R.drawable.ic_text, "Font") { openPanel(3) })
         tools.addView(Ui.toolButton(this, R.drawable.ic_drop, "Color") { openPanel(4) })
         tools.addView(Ui.toolButton(this, R.drawable.ic_star, "Style") { openPanel(5) })
+        tools.addView(Ui.toolButton(this, R.drawable.ic_motion, "Motion") { openPanel(8) })
         tools.addView(Ui.toolButton(this, R.drawable.ic_effects, "Effects") { openPanel(6) })
         tools.addView(Ui.toolButton(this, R.drawable.ic_size, "Size") { openPanel(7) })
         bottom.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tools) })
@@ -114,6 +115,11 @@ class EditorActivity : Activity() {
         root.addView(loading, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER))
 
         setContentView(root)
+        preview.fxCategory = when {
+            intent.getStringExtra("url") != null -> Fx.categoryFromUrl(intent.getStringExtra("url"))
+            intent.getBooleanExtra("current", false) -> Fx.category(this)
+            else -> null
+        }
         syncDepthLabel()
         loadSource()
     }
@@ -263,6 +269,12 @@ class EditorActivity : Activity() {
                 panel.addView(caption("Colour effect  ·  or swipe the picture"))
                 panel.addView(chipRow(Filters.names, { cfg.filterIndex }) { cfg.filterIndex = it; preview.showLabel(Filters.names[it]) })
             }
+            8 -> {
+                panel.addView(caption("Lock-screen motion  ·  moves while locked, stops when you unlock"))
+                panel.addView(chipRow(Fx.names, { Fx.ids.indexOf(cfg.fxType).coerceAtLeast(0) }) { cfg.fxType = Fx.ids[it] })
+                panel.addView(caption("3D tilt  ·  tilt the phone: picture and subject move differently"))
+                panel.addView(chipRow(listOf("On", "Off"), { if (cfg.tilt3d) 0 else 1 }) { cfg.tilt3d = it == 0 })
+            }
             7 -> {
                 panel.addView(caption("Clock size  ·  or pinch the clock"))
                 panel.addView(SeekBar(this).apply {
@@ -361,6 +373,7 @@ class EditorActivity : Activity() {
         Thread {
             if (motion != null) { runOnUiThread { setLoading("Preparing live motion…") }; Motion.prepare(this, motion) }
             else if (!keepMotion) Motion.clear(this)
+            if (!keepMotion) Fx.setCategory(this, Fx.categoryFromUrl(intent.getStringExtra("url")))
             Store.saveImages(this, b, f)
             Store.saveConfig(this, c)
             runOnUiThread {

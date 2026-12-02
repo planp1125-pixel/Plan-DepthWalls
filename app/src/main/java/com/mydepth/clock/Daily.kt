@@ -109,6 +109,7 @@ object Daily {
                             }
                             val mu = pick.motionUrl
                             if (mu != null) Motion.prepare(c, mu) else Motion.clear(c)
+                            Fx.setCategory(c, Fx.categoryFromUrl(pick.hdUrl))
                             Store.saveConfig(c, cfg)
                             Store.saveImages(c, b, fg)
                             val newHist = (listOf(pick.hdUrl) + history).take(max(1, pool.size - 1)).joinToString(",")

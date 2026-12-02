@@ -20,6 +20,8 @@ data class ClockConfig(
     var filterIndex: Int = 0,
     var depthOn: Boolean = true,
     var showDate: Boolean = true,
+    var fxType: Int = -1,          // lock-screen motion effect, -1 = auto by category
+    var tilt3d: Boolean = true,    // tilt the phone: background and subject move differently
 )
 
 object Store {
@@ -42,6 +44,8 @@ object Store {
             filterIndex = p.getInt("filter", 0),
             depthOn = p.getBoolean("depth", true),
             showDate = p.getBoolean("date", true),
+            fxType = p.getInt("fx", -1),
+            tilt3d = p.getBoolean("tilt", true),
         )
     }
 
@@ -58,6 +62,8 @@ object Store {
             .putInt("filter", cfg.filterIndex)
             .putBoolean("depth", cfg.depthOn)
             .putBoolean("date", cfg.showDate)
+            .putInt("fx", cfg.fxType)
+            .putBoolean("tilt", cfg.tilt3d)
             .apply()
     }
 

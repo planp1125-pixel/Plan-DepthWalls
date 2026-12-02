@@ -79,6 +79,44 @@ class DepthRenderer {
         if (!depth) clockWithAlpha(c, w, h, cfg, now, is24, color, clockAlpha)
     }
 
+    fun autoTint(bg: Bitmap?): Int = autoColorFor(bg)
+
+    /** Living lock screen: own zoom + offset per layer, particles behind and/or in front of the subject. */
+    fun drawLiving(
+        c: Canvas, w: Int, h: Int,
+        bg: Bitmap?, fg: Bitmap?,
+        cfg: ClockConfig, now: Calendar, is24: Boolean,
+        bgScale: Float, fgScale: Float, fgShift: Float,
+        bgDx: Float, bgDy: Float, fgDx: Float, fgDy: Float,
+        clockAlpha: Float,
+        fxBack: ((Canvas) -> Unit)?, fxFront: ((Canvas) -> Unit)?
+    ) {
+        if (w <= 0 || h <= 0) return
+        bitmapPaint.colorFilter = Filters.filter(cfg.filterIndex)
+        c.drawColor(Color.BLACK)
+        if (bg != null) {
+            c.save()
+            c.translate(bgDx, bgDy)
+            c.scale(bgScale, bgScale, w / 2f, h / 2f)
+            centerCrop(bg.width, bg.height, w, h)
+            c.drawBitmap(bg, src, dst, bitmapPaint)
+            c.restore()
+        }
+        fxBack?.invoke(c)
+        val color = Palette.color(cfg.colorIndex, autoColorFor(bg))
+        val depth = cfg.depthOn && fg != null
+        if (depth) clockWithAlpha(c, w, h, cfg, now, is24, color, clockAlpha)
+        if (fg != null) {
+            c.save()
+            c.translate(fgDx, fgDy + fgShift * h)
+            c.scale(fgScale, fgScale, w / 2f, h / 2f)
+            drawForeground(c, w, h, fg)
+            c.restore()
+        }
+        if (!depth) clockWithAlpha(c, w, h, cfg, now, is24, color, clockAlpha)
+        fxFront?.invoke(c)
+    }
+
     private fun clockWithAlpha(c: Canvas, w: Int, h: Int, cfg: ClockConfig, now: Calendar, is24: Boolean, color: Int, a: Float) {
         if (a <= 0.003f) { clockRect.setEmpty(); return }
         if (a >= 0.997f) { drawClock(c, w, h, cfg, now, is24, color); return }

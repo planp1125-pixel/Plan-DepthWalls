@@ -42,12 +42,14 @@ dismiss; python3 scripts/tap_text.py "set wallpaper" "apply"; sleep 5; shot 09_a
 dismiss; python3 scripts/tap_text.py "home screen and lock screen" "home and lock screen" "home & lock"; sleep 6
 adb shell input keyevent 3; sleep 3; shot 10_home_screen
 
-# 5. Wake-up animation on the lock screen
+# 5. Living lock screen: wake, record the moving lock screen, then unlock (motion should stop, clock hidden)
 adb shell input keyevent 26; sleep 4
-adb shell screenrecord --time-limit 7 /sdcard/wake.mp4 &
-REC=$!; sleep 1.5
-adb shell input keyevent 224
+adb shell input keyevent 224; sleep 0.3
+adb shell screenrecord --time-limit 8 /sdcard/wake.mp4 &
+REC=$!
+sleep 3; shot 11a_lock_living
 wait $REC; sleep 1
+adb shell wm dismiss-keyguard; sleep 2; shot 11b_home_after_unlock
 adb pull /sdcard/wake.mp4 $OUT/wake.mp4
 shot 11_lock_screen
 

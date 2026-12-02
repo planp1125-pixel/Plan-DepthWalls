@@ -11,6 +11,10 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -24,38 +28,45 @@ import kotlin.math.min
 
 /**
  * The live wallpaper.
- * - Clock behind the subject, updated every minute.
- * - Optional: clock only on the lock screen (fades out when you unlock).
- * - Wake animation when the screen turns on: glowing outline, depth motion, or a live motion clip.
+ * Lock screen: the wallpaper is alive (rain, stars, 3D tilt, slow depth drift) with the clock behind the subject.
+ * Unlock: motion stops, the clock fades out (lock-screen-only mode) and the home screen shows a still wallpaper.
  */
 class DepthWallpaperService : WallpaperService() {
 
     override fun onCreateEngine(): Engine = DepthEngine()
 
-    inner class DepthEngine : Engine(), SharedPreferences.OnSharedPreferenceChangeListener {
+    inner class DepthEngine : Engine(), SharedPreferences.OnSharedPreferenceChangeListener, SensorEventListener {
         private val ctx: Context get() = this@DepthWallpaperService
         private val renderer = DepthRenderer()
         private val handler = Handler(Looper.getMainLooper())
         private val km by lazy { ctx.getSystemService(KeyguardManager::class.java) }
+        private val sm by lazy { ctx.getSystemService(SensorManager::class.java) }
         private var bg: Bitmap? = null
         private var fg: Bitmap? = null
         private var outline: OutlineSet? = null
         private var cfg = ClockConfig()
+        private val scene = LivingScene()
 
-        // clock fade (lock screen only mode)
         private var clockAlpha = 1f
         private var clockFrom = 1f
         private var clockTo = 1f
         private var clockFadeStart = 0L
 
-        // wake animation
         private var wakeStart = 0L
-        private var wakeMode = 0          // 1 outline, 2 depth, 3 live frames
+        private var wakeMode = 0            // 0 none, 1 outline, 2 depth glide, 3 live frames
+        private var livingUntil = 0L        // lock-screen motion runs until this time
+        private var settleStart = 0L        // unlock: fade from motion to still
         private var motionFrames = 0
         private var motionBmp: Bitmap? = null
         private val framePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         private val fSrc = Rect()
         private val fDst = RectF()
+
+        private var sensorOn = false
+        private var ax0 = Float.NaN
+        private var ay0 = Float.NaN
+
+        private val LIVING_MS = 30_000L     // motion stops after 30 s on the lock screen to save battery
 
         private val tick = object : Runnable {
             override fun run() {
@@ -68,17 +79,18 @@ class DepthWallpaperService : WallpaperService() {
         private val animFrame = object : Runnable {
             override fun run() {
                 val busy = drawFrame()
-                if (busy) handler.postDelayed(this, if (wakeMode == 3) 1000L / Motion.FPS else 16L)
+                if (busy) handler.postDelayed(this, if (wakeMode == 3 && inFrames()) 1000L / Motion.FPS else 33L)
+                else stopSensor()
             }
         }
 
         private val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
-                    Intent.ACTION_SCREEN_ON -> { setClockTarget(animate = false); startWake() }
-                    Intent.ACTION_SCREEN_OFF -> { stopWake(); setClockTarget(animate = false); drawFrame() }
-                    Intent.ACTION_USER_PRESENT -> setClockTarget(animate = true)
-                    else -> drawFrame()
+                    Intent.ACTION_SCREEN_ON -> { setClockTarget(false); if (locked()) startLiving() else drawFrame() }
+                    Intent.ACTION_SCREEN_OFF -> { stopAll(); setClockTarget(false) }
+                    Intent.ACTION_USER_PRESENT -> unlocked()
+                    else -> if (livingUntil == 0L) drawFrame()
                 }
             }
         }
@@ -99,12 +111,13 @@ class DepthWallpaperService : WallpaperService() {
             if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
             else ctx.registerReceiver(receiver, filter)
             motionFrames = Motion.count(ctx)
-            setClockTarget(animate = false)
+            setClockTarget(false)
             loadImages()
         }
 
         override fun onDestroy() {
             handler.removeCallbacksAndMessages(null)
+            stopSensor()
             Store.prefs(ctx).unregisterOnSharedPreferenceChangeListener(this)
             try { ctx.unregisterReceiver(receiver) } catch (e: Exception) {}
             super.onDestroy()
@@ -122,7 +135,7 @@ class DepthWallpaperService : WallpaperService() {
             when (key) {
                 Store.KEY_IMAGES -> loadImages()
                 Motion.KEY -> { motionFrames = Motion.count(ctx); motionBmp = null }
-                "clock_lock_only" -> { setClockTarget(animate = true) }
+                "clock_lock_only" -> setClockTarget(true)
                 else -> { cfg = Store.loadConfig(ctx); drawFrame() }
             }
         }
@@ -135,35 +148,86 @@ class DepthWallpaperService : WallpaperService() {
                 clockAlpha = target; clockFrom = target; clockTo = target; clockFadeStart = 0L
                 drawFrame(); return
             }
-            if (target == clockTo && clockFadeStart == 0L && clockAlpha == target) return
             clockFrom = clockAlpha; clockTo = target; clockFadeStart = SystemClock.uptimeMillis()
-            handler.removeCallbacks(animFrame); animFrame.run()
+            kick()
         }
 
-        private fun startWake() {
-            if (isPreview) return
+        private fun kick() { handler.removeCallbacks(animFrame); animFrame.run() }
+
+        private fun effectOn(): Boolean = Fx.resolve(ctx, cfg) != Fx.OFF || cfg.tilt3d
+
+        private fun startLiving() {
+            if (isPreview || bg == null) { drawFrame(); return }
             val style = AodPrefs.wakeStyle(ctx)
             wakeMode = when {
                 style == 3 && motionFrames > 0 -> 3
-                style == 3 || style == 2 -> 2
                 style == 1 && outline != null -> 1
-                else -> 0
+                style == 0 -> 0
+                else -> 2
             }
-            if (wakeMode == 0 || bg == null) { wakeStart = 0L; drawFrame(); return }
+            scene.setType(Fx.resolve(ctx, cfg))
+            scene.reset()
             wakeStart = SystemClock.uptimeMillis()
-            handler.removeCallbacks(animFrame)
-            animFrame.run()
+            livingUntil = if (effectOn() || wakeMode != 0) wakeStart + (if (effectOn()) LIVING_MS else 1500L) else 0L
+            settleStart = 0L
+            if (cfg.tilt3d) startSensor()
+            kick()
         }
 
-        private fun stopWake() {
-            wakeStart = 0L
-            handler.removeCallbacks(animFrame)
-            motionBmp = null
+        private fun unlocked() {
+            if (livingUntil > 0L) {
+                livingUntil = 0L
+                wakeStart = 0L
+                settleStart = SystemClock.uptimeMillis()
+            }
+            stopSensor()
+            setClockTarget(true)
+            kick()
         }
+
+        private fun stopAll() {
+            handler.removeCallbacks(animFrame)
+            livingUntil = 0L; wakeStart = 0L; settleStart = 0L
+            motionBmp = null
+            stopSensor()
+        }
+
+        // ---------------- tilt sensor (only while the lock screen is alive) ----------------
+        private fun startSensor() {
+            if (sensorOn) return
+            val s = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+            ax0 = Float.NaN; ay0 = Float.NaN
+            sensorOn = sm.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME)
+        }
+
+        private fun stopSensor() {
+            if (!sensorOn) return
+            try { sm?.unregisterListener(this) } catch (e: Exception) {}
+            sensorOn = false
+            scene.tiltX = 0f; scene.tiltY = 0f
+        }
+
+        override fun onSensorChanged(e: SensorEvent) {
+            val ax = e.values[0]; val ay = e.values[1]
+            if (ax0.isNaN()) { ax0 = ax; ay0 = ay }
+            val tx = ((ax - ax0) / 3.5f).coerceIn(-1f, 1f)
+            val ty = ((ay - ay0) / 3.5f).coerceIn(-1f, 1f)
+            scene.tiltX += (tx - scene.tiltX) * 0.15f
+            scene.tiltY += (ty - scene.tiltY) * 0.15f
+        }
+
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
 
         override fun onVisibilityChanged(visible: Boolean) {
             handler.removeCallbacks(tick)
-            if (visible) { setClockTarget(animate = false); tick.run() }
+            if (visible) {
+                setClockTarget(false)
+                tick.run()
+                if (livingUntil > SystemClock.uptimeMillis() || settleStart > 0L) kick()
+            } else {
+                handler.removeCallbacks(animFrame)
+                stopSensor()
+            }
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -173,12 +237,25 @@ class DepthWallpaperService : WallpaperService() {
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             handler.removeCallbacksAndMessages(null)
+            stopSensor()
             super.onSurfaceDestroyed(holder)
         }
 
         private fun ease(t: Float) = 1f - (1f - t) * (1f - t) * (1f - t)
 
-        /** Draws one frame. Returns true while an animation is still running. */
+        private fun inFrames(): Boolean =
+            wakeStart > 0L && SystemClock.uptimeMillis() - wakeStart < motionFrames * 1000L / Motion.FPS
+
+        private fun drawFrameImage(canvas: Canvas, b: Bitmap, w: Int, h: Int) {
+            val scale = max(w.toFloat() / b.width, h.toFloat() / b.height)
+            val vw = (w / scale).toInt(); val vh = (h / scale).toInt()
+            fSrc.set((b.width - vw) / 2, (b.height - vh) / 2, (b.width + vw) / 2, (b.height + vh) / 2)
+            fDst.set(0f, 0f, w.toFloat(), h.toFloat())
+            framePaint.colorFilter = Filters.filter(cfg.filterIndex)
+            canvas.drawBitmap(b, fSrc, fDst, framePaint)
+        }
+
+        /** Draws one frame. Returns true while something is still moving. */
         private fun drawFrame(): Boolean {
             val holder = surfaceHolder
             var canvas: Canvas? = null
@@ -190,59 +267,65 @@ class DepthWallpaperService : WallpaperService() {
                 val is24 = DateFormat.is24HourFormat(ctx)
                 val t0 = SystemClock.uptimeMillis()
 
-                // clock fade in/out
                 if (clockFadeStart > 0L) {
-                    val p = ((t0 - clockFadeStart) / 400f).coerceIn(0f, 1f)
+                    val p = ((t0 - clockFadeStart) / 450f).coerceIn(0f, 1f)
                     clockAlpha = clockFrom + (clockTo - clockFrom) * ease(p)
                     if (p >= 1f) clockFadeStart = 0L else busy = true
                 }
 
-                if (wakeStart > 0L) {
-                    val el = t0 - wakeStart
-                    when (wakeMode) {
-                        1 -> { // glowing outline -> photo
-                            val t = ease((el / 800f).coerceIn(0f, 1f))
-                            renderer.drawTransition(canvas, w, h, bg, fg, outline, cfg, now, is24, 0, 1f - t, t, 1f + 0.05f * (1f - t), 0f, 0f)
-                            if (el < 800) busy = true else wakeStart = 0L
-                        }
-                        2 -> { // depth motion: background and subject settle at different speeds
-                            val t = ease((el / 1300f).coerceIn(0f, 1f))
-                            renderer.drawLayered(canvas, w, h, bg, fg, cfg, now, is24,
-                                1f + 0.12f * (1f - t), 1f + 0.05f * (1f - t), 0.02f * (1f - t),
-                                clockAlpha * ((t - 0.35f) / 0.65f).coerceIn(0f, 1f))
-                            if (el < 1300) busy = true else wakeStart = 0L
-                        }
-                        3 -> { // live motion frames, then cross-fade into the still wallpaper
-                            val playMs = motionFrames * 1000L / Motion.FPS
-                            if (el < playMs) {
+                val living = livingUntil > t0
+                when {
+                    settleStart > 0L -> {
+                        // unlocked: motion fades into the still wallpaper
+                        val p = ease(((t0 - settleStart) / 500f).coerceIn(0f, 1f))
+                        scene.draw(canvas, w, h, renderer, bg, fg, cfg, now, is24, t0, 1f, clockAlpha, cfg.tilt3d)
+                        val l = canvas.saveLayerAlpha(0f, 0f, w.toFloat(), h.toFloat(), (p * 255).toInt())
+                        renderer.draw(canvas, w, h, bg, fg, cfg, now, is24, clockAlpha)
+                        canvas.restoreToCount(l)
+                        if (p < 1f) busy = true else settleStart = 0L
+                    }
+                    living -> {
+                        busy = true
+                        val el = t0 - wakeStart
+                        val playMs = motionFrames * 1000L / Motion.FPS
+                        when {
+                            wakeMode == 3 && el < playMs -> {
                                 val i = min((el * Motion.FPS / 1000).toInt(), motionFrames - 1)
                                 val b = Motion.decode(ctx, i, motionBmp)
-                                if (b != null) {
-                                    motionBmp = b
-                                    val scale = max(w.toFloat() / b.width, h.toFloat() / b.height)
-                                    val vw = (w / scale).toInt(); val vh = (h / scale).toInt()
-                                    fSrc.set((b.width - vw) / 2, (b.height - vh) / 2, (b.width + vw) / 2, (b.height + vh) / 2)
-                                    fDst.set(0f, 0f, w.toFloat(), h.toFloat())
-                                    framePaint.colorFilter = Filters.filter(cfg.filterIndex)
-                                    canvas.drawBitmap(b, fSrc, fDst, framePaint)
-                                } else renderer.draw(canvas, w, h, bg, fg, cfg, now, is24, 0f)
-                                busy = true
-                            } else {
-                                val t = ease(((el - playMs) / 500f).coerceIn(0f, 1f))
-                                motionBmp?.let { b ->
-                                    framePaint.colorFilter = Filters.filter(cfg.filterIndex)
-                                    canvas.drawBitmap(b, fSrc, fDst, framePaint)
-                                }
-                                val l = canvas.saveLayerAlpha(0f, 0f, w.toFloat(), h.toFloat(), (t * 255).toInt())
-                                renderer.draw(canvas, w, h, bg, fg, cfg, now, is24, clockAlpha)
+                                if (b != null) { motionBmp = b; drawFrameImage(canvas, b, w, h) }
+                                else renderer.draw(canvas, w, h, bg, fg, cfg, now, is24, 0f)
+                            }
+                            wakeMode == 3 && el < playMs + 500 -> {
+                                motionBmp?.let { drawFrameImage(canvas, it, w, h) }
+                                val p = ease(((el - playMs) / 500f).coerceIn(0f, 1f))
+                                val l = canvas.saveLayerAlpha(0f, 0f, w.toFloat(), h.toFloat(), (p * 255).toInt())
+                                scene.draw(canvas, w, h, renderer, bg, fg, cfg, now, is24, t0, 1f, clockAlpha, cfg.tilt3d)
                                 canvas.restoreToCount(l)
-                                if (t < 1f) busy = true else { wakeStart = 0L; motionBmp = null }
+                            }
+                            wakeMode == 1 && el < 800 -> {
+                                val t = ease((el / 800f).coerceIn(0f, 1f))
+                                renderer.drawTransition(canvas, w, h, bg, fg, outline, cfg, now, is24, 0, 1f - t, t, 1f + 0.05f * (1f - t), 0f, 0f)
+                            }
+                            else -> {
+                                motionBmp = null
+                                val intro = if (wakeMode == 2) ease((el / 1300f).coerceIn(0f, 1f)) else 1f
+                                if (effectOn()) {
+                                    scene.draw(canvas, w, h, renderer, bg, fg, cfg, now, is24, t0, intro, clockAlpha, cfg.tilt3d)
+                                } else {
+                                    renderer.drawLayered(canvas, w, h, bg, fg, cfg, now, is24,
+                                        1f + 0.12f * (1f - intro), 1f + 0.05f * (1f - intro), 0.02f * (1f - intro),
+                                        clockAlpha * ((intro - 0.35f) / 0.65f).coerceIn(0f, 1f))
+                                }
                             }
                         }
-                        else -> { wakeStart = 0L; renderer.draw(canvas, w, h, bg, fg, cfg, now, is24, clockAlpha) }
                     }
-                } else {
-                    renderer.draw(canvas, w, h, bg, fg, cfg, now, is24, clockAlpha)
+                    else -> {
+                        if (livingUntil != 0L) {
+                            // 30 s are up: settle gently into the still wallpaper
+                            livingUntil = 0L; stopSensor(); settleStart = t0; busy = true
+                            scene.draw(canvas, w, h, renderer, bg, fg, cfg, now, is24, t0, 1f, clockAlpha, cfg.tilt3d)
+                        } else renderer.draw(canvas, w, h, bg, fg, cfg, now, is24, clockAlpha)
+                    }
                 }
             } catch (e: Exception) {
             } finally {
